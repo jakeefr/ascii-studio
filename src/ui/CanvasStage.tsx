@@ -41,6 +41,7 @@ export function CanvasStage({
   onInspire,
   onShuffle,
   guides = true,
+  suspended,
 }: {
   s: StudioState;
   selected: GraphNode;
@@ -54,6 +55,7 @@ export function CanvasStage({
   onInspire: () => void;
   onShuffle: () => void;
   guides?: boolean;
+  suspended: boolean;
 }) {
   const p = s.project!,
     stage = useRef<HTMLDivElement>(null),
@@ -61,7 +63,11 @@ export function CanvasStage({
     busy = useRef(false);
   const [size, setSize] = useState({ width: 1000, height: 800 }),
     [split, setSplit] = useState(50),
-    [image, setImage] = useState(""),
+    [frame, setFrame] = useState<{
+      edited: string;
+      original?: string;
+      source: string;
+    }>(),
     [error, setError] = useState(""),
     [loading, setLoading] = useState(false),
     [playing, setPlaying] = useState(false),
@@ -85,9 +91,21 @@ export function CanvasStage({
   }, []);
   useEffect(() => {
     setPlaying(false);
-  }, [p.id]);
+  }, [p.id, media?.id, suspended]);
   const connected = hasPreviewInput(p);
-  const hover = compare ? undefined : s.hoverStyle;
+  const hover = compare || suspended ? undefined : s.hoverStyle;
+  const sourceKey = p.id + "/" + (media?.id ?? p.outputId);
+  const image = frame?.source === sourceKey ? frame.edited : undefined;
+  const original = image && frame?.original;
+  useEffect(
+    () => () => {
+      if (frame) {
+        URL.revokeObjectURL(frame.edited);
+        if (frame.original) URL.revokeObjectURL(frame.original);
+      }
+    },
+    [frame],
+  );
   // A settled, moderately sized canvas doubles as the exact 1x export.
   const native = outputSettings(p);
   const fullSize =
@@ -99,15 +117,15 @@ export function CanvasStage({
   const previewURL = `/api/projects/${p.id}/preview?width=${previewWidth}&time=${time}&v=${p.revision}`;
   useEffect(() => {
     if (!connected) {
-      setImage("");
+      setFrame(undefined);
       setError("");
       setLoading(false);
       setPlaying(false);
       busy.current = false;
       return;
     }
+    if (suspended) return;
     const controller = new AbortController();
-    let objectURL = "";
     busy.current = true;
     setLoading(true);
     const url =
@@ -115,24 +133,29 @@ export function CanvasStage({
       (hover
         ? `&style=${encodeURIComponent(hover.mode)}${hover.variant ? `&variant=${encodeURIComponent(hover.variant)}` : ""}`
         : "");
-    fetch(url, { signal: controller.signal })
-      .then(async (r) => {
-        if (!r.ok) {
-          const e = await r.json();
-          throw new Error(e.error);
-        }
-        return r.blob();
-      })
-      .then((blob) => {
+    async function load(src: string) {
+      const r = await fetch(src, { signal: controller.signal });
+      if (!r.ok) throw new Error((await r.json()).error);
+      return r.blob();
+    }
+    // Publish both sides together so playback never compares different frames.
+    Promise.all([
+      load(url),
+      compare ? load(previewURL + "&original=true") : undefined,
+    ])
+      .then(([edited, original]) => {
         if (controller.signal.aborted) return;
-        objectURL = URL.createObjectURL(blob);
-        setImage(objectURL);
+        setFrame({
+          source: sourceKey,
+          edited: URL.createObjectURL(edited),
+          original: original && URL.createObjectURL(original),
+        });
         setError("");
       })
       .catch((e) => {
-        if (e.name !== "AbortError") {
+        if (!controller.signal.aborted) {
           setError(e.message);
-          setImage("");
+          setFrame(undefined);
         }
       })
       .finally(() => {
@@ -143,9 +166,16 @@ export function CanvasStage({
       });
     return () => {
       controller.abort();
-      if (objectURL) URL.revokeObjectURL(objectURL);
     };
-  }, [connected, previewURL, hover?.mode, hover?.variant]);
+  }, [
+    connected,
+    compare,
+    sourceKey,
+    previewURL,
+    hover?.mode,
+    hover?.variant,
+    suspended,
+  ]);
   useEffect(() => {
     if (!playing) {
       video.current?.pause();
@@ -246,12 +276,12 @@ export function CanvasStage({
               <span>Preparing your artwork…</span>
             </div>
           )}
-          {connected && compare && image && !error && (
+          {connected && compare && original && !error && (
             <div className="comparison">
               <PreviewImage
                 alt="Original source"
                 draggable={false}
-                src={previewURL + "&original=true"}
+                src={original}
                 style={{ clipPath: "inset(0 " + (100 - split) + "% 0 0)" }}
               />
               <span className="compare-badge">Original</span>
@@ -264,6 +294,9 @@ export function CanvasStage({
                 type="range"
                 min={0}
                 max={100}
+                aria-valuetext={
+                  split + "% original, " + (100 - split) + "% edited"
+                }
                 value={split}
                 onChange={(e) => setSplit(Number(e.target.value))}
               />
@@ -358,7 +391,11 @@ export function CanvasStage({
           <Sparkles size={14} />
           Inspire
         </button>
-        <button title="Next style" onClick={onRestyle}>
+        <button
+          disabled={!connected}
+          title={connected ? "Next style" : "Connect a source first"}
+          onClick={onRestyle}
+        >
           <RefreshCw size={14} />
           Restyle
         </button>
@@ -379,7 +416,7 @@ export function CanvasStage({
         </button>
         <button
           disabled={!connected}
-          title="Compare (C)"
+          title={s.accessibility.disableShortcuts ? "Compare" : "Compare (C)"}
           aria-pressed={compare}
           onClick={onCompare}
         >

@@ -184,6 +184,7 @@ test("Style rail collapses into usable live thumbnails and source actions preser
   expect(style(restyled)).not.toBe(style(shuffled));
   const inspired = await change("Inspire");
   expect(source(inspired)).not.toBe(source(restyled));
+  expect(style(inspired)).not.toBe(style(restyled));
   expect(
     inspired.nodes.find((n: any) => n.type === "style").processing.color.preset,
   ).not.toBe("none");
@@ -316,6 +317,7 @@ test("PNG exports hide stale downloads and recover look metadata without reapply
     .getByRole("button", { name: "Export", exact: true })
     .first()
     .click();
+  await expect(download).toHaveCount(0);
   await page.getByRole("button", { name: "Export PNG", exact: true }).click();
   try {
     await expect(download).toHaveCount(0);
@@ -358,6 +360,29 @@ test("PNG exports hide stale downloads and recover look metadata without reapply
   await expect(
     library.getByRole("button", { name: /Roundtrip look/ }),
   ).toBeVisible();
+  await library.getByRole("button", { name: "Exports", exact: true }).click();
+  const exported = library.locator("a.export-card").first();
+  await expect(exported).toBeVisible();
+  const thumb = exported.locator("img");
+  await expect
+    .poll(() => thumb.evaluate((el) => (el as HTMLImageElement).naturalWidth))
+    .toBeGreaterThan(0);
+  expect((await thumb.boundingBox())!.width).toBeLessThan(
+    (await library.boundingBox())!.width / 2,
+  );
+  await library.getByRole("button", { name: "Renders", exact: true }).click();
+  const roundtrip = library
+    .locator(".library-card")
+    .filter({ hasText: "Roundtrip.png" });
+  const reopened = page.waitForResponse(
+    (r) => r.url().endsWith("/commands") && r.request().method() === "POST",
+  );
+  await roundtrip.getByRole("button", { name: "Use source" }).click();
+  expect(
+    (await (await reopened).json()).nodes.find((n: any) => n.type === "style")
+      .enabled,
+  ).toBe(false);
+  await expect(library).toHaveCount(0);
 });
 test("Expanded styles expose real presets and persistent custom gradient stops", async ({
   page,
@@ -1292,4 +1317,135 @@ test("disconnected artwork stays centered on the minimap and can be restored and
   await expect(
     page.getByText("Last connected preview", { exact: true }),
   ).toBeVisible();
+});
+
+test("rapid Restyle clicks use separate revisions, compare drags without editing, and Library changes survive reload", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  await expect(button("Library")).toBeVisible();
+  const photos = (await (await page.request.get("/api/assets")).json()).filter(
+    (a: any) => a.role === "source" && a.kind === "image" && !a.renderedSource,
+  );
+  const created = await (
+    await page.request.post("/api/projects", {
+      data: { assetId: photos[0].id, name: "Toolbar checks" },
+    })
+  ).json();
+  const projectUrl = "/api/projects/" + created.id;
+  const current = async () => (await page.request.get(projectUrl)).json();
+  await page.goto("/?project=" + created.id);
+  await expect(page.getByTestId("studio-preview")).toBeVisible();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/commands", async (route) => {
+    await gate;
+    await route.continue();
+  });
+  try {
+    await button("Restyle").click();
+    await button("Restyle").click();
+  } finally {
+    release();
+  }
+  await expect.poll(async () => (await current()).revision).toBe(2);
+  const styles = (await (await page.request.get("/api/catalog")).json()).styles;
+  expect((await current()).nodes[1].mode).toBe(styles[2].id);
+  await button("Undo").click();
+  await expect
+    .poll(async () => (await current()).nodes[1].mode)
+    .toBe(styles[1].id);
+  const before = await current();
+  await button("Compare").click();
+  const split = page.getByRole("slider", { name: "Before and after split" });
+  await expect(split).toBeVisible();
+  const box = (await split.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.8, box.y + box.height / 2, {
+    steps: 5,
+  });
+  await page.mouse.up();
+  expect(Number(await split.inputValue())).toBeGreaterThan(75);
+  await split.press("Home");
+  await expect(split).toHaveValue("0");
+  await split.press("End");
+  await expect(split).toHaveValue("100");
+  await expect(page.getByAltText("Original source")).toHaveCSS(
+    "clip-path",
+    "inset(0px 0% 0px 0px)",
+  );
+  await button("Compare before and after").click();
+  await expect(split).toHaveCount(0);
+  expect(await current()).toEqual(before);
+  await button("Library").click();
+  const library = page.getByRole("dialog", { name: "Your library" });
+  await library.getByRole("button", { name: "Photos", exact: true }).click();
+  const next = page.waitForResponse(
+    (r) => r.url().endsWith("/api/projects") && r.request().method() === "POST",
+  );
+  await library.getByRole("button", { name: "Use source" }).first().click();
+  const opened = await (await next).json();
+  await expect(page).toHaveURL(new RegExp("project=" + opened.id));
+  await page.reload();
+  await expect(page.locator(".project-name")).toHaveText(opened.name);
+  await button("Library").click();
+  await library
+    .locator(".library-card")
+    .filter({ hasText: created.name })
+    .click();
+  await expect(page.locator(".project-name")).toHaveText(created.name);
+  await expect(page).toHaveURL(new RegExp("project=" + created.id));
+});
+test("phone library tabs, retry and layout previews fit the screen", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  await expect(page.getByTestId("studio-preview")).toBeVisible();
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  await button("Library").click();
+  const library = page.getByRole("dialog", { name: "Your library" });
+  await expect(
+    library.getByRole("button", { name: "Import" }),
+  ).toBeInViewport();
+  await library.getByRole("button", { name: "Videos", exact: true }).click();
+  await expect(
+    library.getByText("Import a video to use it as a source."),
+  ).toBeVisible();
+  await page.route(
+    "**/api/exports",
+    (r) =>
+      r.fulfill({ status: 503, json: { error: "Export history unavailable" } }),
+    { times: 1 },
+  );
+  await library.getByRole("button", { name: "Exports", exact: true }).click();
+  await expect(library.getByRole("alert")).toContainText(
+    "Export history unavailable",
+  );
+  await library.getByRole("button", { name: "Retry" }).click();
+  await expect(library.getByRole("alert")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await button("Visualize").click();
+  const preview = page.getByTestId("layout-preview");
+  await expect(preview).toBeVisible();
+  expect((await preview.boundingBox())!.width).toBeGreaterThan(320);
+  await button("Previous layout").click();
+  await expect(page.locator(".visualize-count")).toHaveText("47 / 47");
+  await expect(page.locator(".layout-tiles .active")).toBeInViewport();
+  await button("Next layout").click();
+  await expect(page.locator(".visualize-count")).toHaveText("1 / 47");
+  await page.getByLabel("Layout scale").selectOption("2");
+  await expect(page.locator(".visualize-header")).toContainText("4800 × 3000");
+  await page.setViewportSize({ width: 844, height: 390 });
+  const compact = page.getByRole("combobox", { name: "Choose layout" });
+  await expect(compact.locator("option")).toHaveCount(47);
+  await compact.selectOption("story");
+  await expect(preview).toHaveAttribute("src", /layout=story/);
+  await expect(button("Export layout")).toBeEnabled();
+  await button("Back to editor").click();
+  await expect(button("Visualize")).toBeFocused();
 });

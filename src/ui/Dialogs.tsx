@@ -16,6 +16,7 @@ import { api, fileBase64 } from "./api.js";
 import { outputSettings } from "../shared/output.js";
 import type { Job, Project, PublicAsset } from "../shared/model.js";
 import { PreviewImage, DisconnectedPreview } from "./PreviewImage.js";
+import { isRender } from "./explore.js";
 import { connectedNodes, hasPreviewInput } from "../shared/source.js";
 export function Modal({
   title,
@@ -123,9 +124,8 @@ export function ExportDialog({
     setWorking(true);
     setJob(undefined);
     try {
-      await s.ref.current;
       setJob(
-        await api(`/projects/${s.ref.current!.id}/export`, {
+        await api(`/projects/${p.id}/export`, {
           format,
           time: s.previewTime,
           scale,
@@ -164,7 +164,12 @@ export function ExportDialog({
   const busy = working || (job && !terminal);
   return (
     <Modal title="Export artwork" onClose={onClose}>
-      <div className="export-body">
+      <div
+        className="export-body"
+        onChangeCapture={() => {
+          if (terminal) setJob(undefined);
+        }}
+      >
         <p className="modal-description">
           A finished file, made from this project.
         </p>
@@ -186,6 +191,7 @@ export function ExportDialog({
               disabled={!!busy}
               className={format === id ? "active" : ""}
               onClick={() => {
+                setJob(undefined);
                 setFormat(id);
                 setError("");
               }}
@@ -202,7 +208,10 @@ export function ExportDialog({
               disabled={!!busy}
               className={scale === n ? "active" : ""}
               key={n}
-              onClick={() => setScale(n)}
+              onClick={() => {
+                setScale(n);
+                setJob(undefined);
+              }}
             >
               {n}×
             </button>
@@ -458,27 +467,110 @@ export function LibraryDialog({
   onImport: () => void;
 }) {
   const [tab, setTab] = useState("Projects"),
-    [exports, setExports] = useState<Job[]>([]);
+    [exports, setExports] = useState<Job[]>([]),
+    [loading, setLoading] = useState(true),
+    [opening, setOpening] = useState(false),
+    [loadError, setLoadError] = useState(""),
+    [exportError, setExportError] = useState(""),
+    [error, setError] = useState(""),
+    [reload, setReload] = useState(0);
   useEffect(() => {
-    s.refresh();
-    api<Job[]>("/exports")
-      .then((jobs) =>
-        setExports(jobs.filter((j) => j.status === "complete" && j.result)),
-      )
-      .catch(() => {});
-  }, []);
-  async function useAsset(a: PublicAsset) {
-    try {
-      const p = await api<Project>("/projects", {
-        assetId: a.id,
-        name: a.name.replace(/\.[^.]+$/, ""),
+    let active = true;
+    setLoading(true);
+    setLoadError("");
+    s.refresh()
+      .catch((e) => {
+        if (active) setLoadError(e.message);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
       });
-      s.accept(p, true);
+    return () => {
+      active = false;
+    };
+  }, [s.refresh, reload]);
+  const showExports = tab === "Exports" || tab === "Renders";
+  const [fetching, setFetching] = useState(false);
+  useEffect(() => {
+    if (!showExports) return;
+    let active = true,
+      timer: ReturnType<typeof setTimeout>;
+    setFetching(true);
+    setExportError("");
+    async function load() {
+      try {
+        const jobs = await api<Job[]>("/exports");
+        if (!active) return;
+        setExports(jobs.filter((j) => j.status === "complete" && j.result));
+        if (jobs.some((j) => j.status === "running" || j.status === "queued"))
+          timer = setTimeout(load, 1000);
+      } catch (e) {
+        if (active) setExportError((e as Error).message);
+      } finally {
+        if (active) setFetching(false);
+      }
+    }
+    void load();
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [showExports, reload]);
+  async function openItem(request: () => Promise<Project>) {
+    if (opening || s.pending) return;
+    setOpening(true);
+    setError("");
+    try {
+      const project = await request();
+      s.accept(project, true);
       onClose();
     } catch (e) {
-      s.notice((e as Error).message);
+      setError((e as Error).message);
+      setOpening(false);
     }
   }
+  async function useAsset(a: PublicAsset) {
+    const project = await api<Project>("/projects", {
+      assetId: a.id,
+      name: a.name.replace(/\.[^.]+$/, "").slice(0, 100) || "Untitled study",
+    });
+    if (!isRender(a)) return project;
+    return api<Project>("/projects/" + project.id + "/commands", {
+      revision: project.revision,
+      commands: [{ type: "set-enabled", nodeId: "style", enabled: false }],
+    });
+  }
+  const assets = s.assets.filter((a) => {
+    if (tab === "References") return a.role === "reference";
+    if (a.role !== "source") return false;
+    if (tab === "Videos") return a.kind === "video";
+    if (a.kind !== "image") return false;
+    return tab === "Renders" ? isRender(a) : tab === "Photos" && !isRender(a);
+  });
+  const downloads = exports.filter(
+    (j) =>
+      tab === "Exports" ||
+      (tab === "Renders" && ["png", "jpeg"].includes(j.format)),
+  );
+  const empty: Record<string, string> = {
+    Projects: "Import a photo or video to start a project.",
+    Photos: "Import a photo to use it as a source.",
+    Renders: "Rendered images and PNG or JPEG exports will appear here.",
+    Videos: "Import a video to use it as a source.",
+    Recipes: "Save a look as a preset to reuse it here.",
+    Exports: "Your finished exports will appear here.",
+    References:
+      "Add reference images in the Generative panel to see them here.",
+  };
+  const count =
+    tab === "Projects"
+      ? s.projects.length
+      : tab === "Recipes"
+        ? s.presets.length
+        : assets.length + downloads.length;
+  const busy = opening || !!s.pending,
+    waiting = loading || (showExports && fetching);
+  const failure = error || loadError || (showExports && exportError);
   return (
     <Modal title="Your library" onClose={onClose} wide>
       <div className="library-tabs">
@@ -495,27 +587,36 @@ export function LibraryDialog({
             aria-pressed={tab === t}
             className={tab === t ? "active" : ""}
             key={t}
-            onClick={() => setTab(t)}
+            onClick={() => {
+              setTab(t);
+              setError("");
+            }}
           >
             {t}
           </button>
         ))}
         <span />
-        <button onClick={onImport}>
+        <button disabled={busy} onClick={onImport}>
           <Upload size={14} />
           Import
         </button>
       </div>
-      <div className="library-grid">
+      {failure && (
+        <p role="alert" className="library-alert">
+          {failure}{" "}
+          {!error && (
+            <button onClick={() => setReload((v) => v + 1)}>Retry</button>
+          )}
+        </p>
+      )}
+      <div className="library-grid" key={tab} aria-busy={waiting || busy}>
         {tab === "Projects" &&
           s.projects.map((p) => (
             <button
               key={p.id}
               className="library-card"
-              onClick={() => {
-                s.chooseProject(p.id);
-                onClose();
-              }}
+              disabled={busy}
+              onClick={() => openItem(() => api<Project>("/projects/" + p.id))}
             >
               {hasPreviewInput(p) ? (
                 <PreviewImage
@@ -531,64 +632,52 @@ export function LibraryDialog({
               )}
               <strong>{p.name}</strong>
               <small>
-                {p.width} × {p.height} ·{" "}
+                {outputSettings(p).width} × {outputSettings(p).height} ·{" "}
                 {new Date(p.updatedAt).toLocaleDateString()}
               </small>
             </button>
           ))}
-        {["Photos", "Renders", "Videos", "References"].includes(tab) &&
-          s.assets
-            .filter((a) =>
-              tab === "References"
-                ? a.role === "reference"
-                : a.role === "source" &&
-                  (tab === "Videos"
-                    ? a.kind === "video"
-                    : a.kind === "image" &&
-                      (tab === "Renders"
-                        ? a.renderedSource ||
-                          a.derivations?.some((d) => d.task === "generate")
-                        : !a.renderedSource &&
-                          !a.derivations?.some((d) => d.task === "generate"))),
-            )
-            .map((a) => (
-              <div key={a.id} className="library-card">
-                <PreviewImage
-                  loading="lazy"
-                  src={`/api/assets/${a.id}/thumbnail`}
-                  alt=""
-                />
-                <strong>{a.name}</strong>
-                <small>
-                  {a.width} × {a.height} ·{" "}
-                  {a.role === "reference"
-                    ? "Visual reference"
-                    : "Original source"}
-                </small>
-                {a.role === "source" ? (
-                  <button onClick={() => useAsset(a)}>
-                    Use source <ArrowUpRight size={12} />
-                  </button>
-                ) : (
-                  <span className="reference-label">Reference only</span>
-                )}
-              </div>
-            ))}
+        {assets.map((a) => (
+          <div key={a.id} className="library-card">
+            <PreviewImage
+              loading="lazy"
+              src={`/api/assets/${a.id}/thumbnail`}
+              alt=""
+            />
+            <strong>{a.name}</strong>
+            <small>
+              {a.width} × {a.height} ·{" "}
+              {a.role === "reference"
+                ? "Visual reference"
+                : isRender(a)
+                  ? "Rendered image"
+                  : "Original source"}
+            </small>
+            {a.role === "source" ? (
+              <button
+                disabled={busy}
+                onClick={() => openItem(() => useAsset(a))}
+              >
+                Use source <ArrowUpRight size={12} />
+              </button>
+            ) : (
+              <span className="reference-label">Reference only</span>
+            )}
+          </div>
+        ))}
         {tab === "Recipes" &&
           s.presets.map((preset) => (
             <button
               className="preset-card"
               key={preset.id}
+              disabled={busy}
               onClick={() =>
-                api<Project>(`/projects/${s.project!.id}/recipe`, {
-                  recipe: preset.recipe,
-                  revision: s.project!.revision,
-                })
-                  .then((p) => {
-                    s.accept(p);
-                    onClose();
-                  })
-                  .catch((e) => s.notice(e.message))
+                openItem(() =>
+                  api<Project>("/projects/" + s.project!.id + "/recipe", {
+                    recipe: preset.recipe,
+                    revision: s.project!.revision,
+                  }),
+                )
               }
             >
               <SlidersIcon />
@@ -596,36 +685,23 @@ export function LibraryDialog({
               <small>Apply to the current source</small>
             </button>
           ))}
-        {(tab === "Exports" || tab === "Renders") &&
-          exports
-            .filter(
-              (j) => tab === "Exports" || ["png", "jpeg"].includes(j.format),
-            )
-            .map((j) => (
-              <a
-                className="export-card"
-                key={j.id}
-                href={j.result?.url}
-                download
-              >
-                {["png", "jpeg"].includes(j.format) ? (
-                  <PreviewImage alt="" src={j.result?.url} loading="lazy" />
-                ) : (
-                  <FileImage size={24} />
-                )}
-                <strong>{j.result?.path.split(/[\\/]/).at(-1)}</strong>
-                <small>
-                  {j.format.toUpperCase()} · Revision {j.revision}
-                </small>
-                <Download size={15} />
-              </a>
-            ))}
-        {((tab === "Recipes" && !s.presets.length) ||
-          (tab === "Exports" && !exports.length)) && (
-          <p className="library-empty">
-            {tab === "Recipes"
-              ? "Save a look as a preset and it will be waiting here."
-              : "Your finished exports will appear here."}
+        {downloads.map((j) => (
+          <a className="export-card" key={j.id} href={j.result?.url} download>
+            {["png", "jpeg"].includes(j.format) ? (
+              <PreviewImage alt="" src={j.result?.url} loading="lazy" />
+            ) : (
+              <FileImage size={24} />
+            )}
+            <strong>{j.result?.path.split(/[\\/]/).at(-1)}</strong>
+            <small>
+              {j.format.toUpperCase()} · Revision {j.revision}
+            </small>
+            <Download size={15} />
+          </a>
+        ))}
+        {!count && !failure && (
+          <p className="library-empty" role="status">
+            {waiting ? "Loading library…" : empty[tab]}
           </p>
         )}
       </div>

@@ -23,6 +23,7 @@ import {
   Eye,
   EyeOff,
 } from "lucide-react";
+import { exploreCommands, type ExploreAction } from "./explore.js";
 import { useStudio } from "./state.js";
 import { StylesRail } from "./StylesRail.js";
 import { Inspector } from "./Inspector.js";
@@ -31,7 +32,7 @@ import { CanvasStage } from "./CanvasStage.js";
 import { Resizable } from "./primitives/resizable.js";
 import { Modal, ExportDialog, LibraryDialog, RecipeDialog } from "./Dialogs.js";
 
-import type { GraphNode, Job, Command } from "../shared/model.js";
+import type { GraphNode, Job } from "../shared/model.js";
 import { baseText } from "../shared/model.js";
 import { baseShape } from "../shared/shapes.js";
 import { processingSchema } from "../shared/processing.js";
@@ -99,7 +100,17 @@ export default function App() {
   useEffect(() => {
     setZoom(1);
     setCompare(false);
-  }, [activeSource]);
+    s.setPreviewTime(0);
+  }, [p?.id, activeSource]);
+  useEffect(() => {
+    if (p)
+      setSelectedId(
+        connectedNodes(p).find((n) => n.type === "style")?.id ?? p.outputId,
+      );
+  }, [p?.id]);
+  useEffect(() => {
+    if (!renderable) setCompare(false);
+  }, [renderable]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement).tagName;
@@ -208,47 +219,20 @@ export default function App() {
       s.notice((e as Error).message);
     }
   }
-  function sourceLuck(inspire: boolean) {
-    if (!p) return;
-    const source = sourceForNode(p, p.outputId),
-      pool = s.assets.filter(
-        (a) =>
-          a.role === "source" &&
-          a.kind === "image" &&
-          a.id !== source?.assetId &&
-          !a.renderedSource,
-      );
-    if (source?.type !== "source" || !pool.length) {
-      s.notice("Add another photo to your library to explore a new source.");
-      return;
-    }
-    const chosen =
-        pool[crypto.getRandomValues(new Uint32Array(1))[0] % pool.length],
-      commands: Command[] = [
-        { type: "set-source", nodeId: source.id, assetId: chosen.id },
-      ];
-    if (inspire) {
-      const look =
-          s.catalog.styles[
-            crypto.getRandomValues(new Uint32Array(1))[0] %
-              s.catalog.styles.length
-          ],
-        selection = selectStyleCommands(p, look.id);
-      commands.push(...selection.commands, {
-        type: "set-processing",
-        nodeId: selection.nodeId,
-        settings: processingSchema.parse({
-          color: {
-            preset: (["warm", "cool", "sepia", "vintage", "fade"] as const)[
-              crypto.getRandomValues(new Uint32Array(1))[0] % 5
-            ],
-          },
-        }),
-      });
-      setSelectedId(selection.nodeId);
-    }
+  async function explore(action: ExploreAction) {
+    setCompare(false);
     s.setHoverStyle(undefined);
-    void s.send(commands);
+    const saved = await s.send((current) =>
+      exploreCommands(current, action, s.assets, s.catalog.styles),
+    );
+    if (!saved || saved.id !== s.ref.current?.id) return;
+    if (action !== "Shuffle") {
+      setSelectedId(
+        connectedNodes(saved).find((n) => n.type === "style")?.id ??
+          saved.outputId,
+      );
+      s.setPropertyGroup("settings");
+    }
   }
   function addNode(type: GraphNode["type"], mode?: string) {
     if (!p) return;
@@ -396,20 +380,10 @@ export default function App() {
                     onLibrary={() => setModal("library")}
                     onVisualize={() => setModal("visualize")}
                     onCompare={() => setCompare(!compare)}
-                    onRestyle={() => {
-                      const mode = connectedNodes(p, p.outputId).find(
-                        (n) => n.type === "style",
-                      )?.mode;
-                      chooseStyle(
-                        s.catalog.styles[
-                          (s.catalog.styles.findIndex((d) => d.id === mode) +
-                            1) %
-                            s.catalog.styles.length
-                        ]?.id || "characters",
-                      );
-                    }}
-                    onInspire={() => sourceLuck(true)}
-                    onShuffle={() => sourceLuck(false)}
+                    onRestyle={() => explore("Restyle")}
+                    onInspire={() => explore("Inspire")}
+                    onShuffle={() => explore("Shuffle")}
+                    suspended={!!modal}
                   />
                 ) : (
                   <Suspense
@@ -624,7 +598,11 @@ export default function App() {
             className={"icon-button " + (compare ? "active" : "")}
             disabled={!renderable}
             aria-label="Compare before and after"
-            title="Compare before and after (C)"
+            title={
+              s.accessibility.disableShortcuts
+                ? "Compare before and after"
+                : "Compare before and after (C)"
+            }
             aria-pressed={compare}
             onClick={() => {
               setView("Studio");
@@ -820,7 +798,11 @@ export default function App() {
         <ExportDialog
           s={s}
           onClose={() => setModal("")}
-          job={job}
+          job={
+            job?.projectId === p.id && job.revision === p.revision
+              ? job
+              : undefined
+          }
           setJob={setJob}
         />
       )}{" "}

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Download, Loader2 } from "lucide-react";
 import {
   LAYOUTS,
@@ -31,7 +31,7 @@ export function VisualizeStage({
     [error, setError] = useState("");
   const layout = layoutById(layoutId),
     busy = starting || (!!job && ["queued", "running"].includes(job.status));
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = dialog.current!;
     el.showModal();
     return () => el.close();
@@ -40,19 +40,25 @@ export function VisualizeStage({
     if (!pendingSelections.current && p.visualization?.layoutId)
       setLayoutId(p.visualization.layoutId);
   }, [p.visualization?.layoutId]);
+  useEffect(() => {
+    dialog.current
+      ?.querySelector(".layout-tiles .active")
+      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [layoutId]);
   function select(id: LayoutId) {
+    if (id === layoutId) return;
     setLayoutId(id);
     setJob(undefined);
     setError("");
     pendingSelections.current++;
     void s.send([{ type: "set-visualization", layoutId: id }]).then((saved) => {
       pendingSelections.current--;
-      if (!pendingSelections.current)
+      if (!pendingSelections.current) {
+        if (!saved) setError("Couldn’t save this layout. Please try again.");
         setLayoutId(
-          saved?.visualization?.layoutId ||
-            s.ref.current?.visualization?.layoutId ||
-            id,
+          s.ref.current?.visualization?.layoutId || "landing-editorial",
         );
+      }
     });
   }
   useEffect(() => {
@@ -76,12 +82,23 @@ export function VisualizeStage({
   }, [layoutId, busy, s.send]);
   useEffect(() => {
     if (!job || !["queued", "running"].includes(job.status)) return;
+    let active = true;
     const timer = setInterval(() => {
       api<Job>("/jobs/" + job.id)
-        .then(setJob)
-        .catch((e) => setError(e.message));
+        .then((update) => {
+          if (active) {
+            setJob(update);
+            setError("");
+          }
+        })
+        .catch((e) => {
+          if (active) setError(e.message);
+        });
     }, 400);
-    return () => clearInterval(timer);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
   }, [job?.id, job?.status]);
   async function exportLayout() {
     setStarting(true);
@@ -111,7 +128,7 @@ export function VisualizeStage({
       aria-label="Visualize artwork"
       onCancel={(e) => {
         e.preventDefault();
-        if (!busy) onClose();
+        onClose();
       }}
     >
       <header className="visualize-header">
@@ -120,12 +137,29 @@ export function VisualizeStage({
         </button>
         <div>
           <strong>{layout.label}</strong>
+          <select
+            className="compact-layout"
+            aria-label="Choose layout"
+            value={layoutId}
+            disabled={busy}
+            onChange={(e) => select(e.target.value as LayoutId)}
+          >
+            {Object.entries(LAYOUT_GROUPS).map(([group, label]) => (
+              <optgroup key={group} label={label}>
+                {LAYOUTS.filter((l) => l.group === group).map((l) => (
+                  <option key={l.id} value={l.id}>
+                    {l.label}
+                  </option>
+                ))}
+              </optgroup>
+            ))}
+          </select>
           <span>
-            {layout.width} × {layout.height}
+            {layout.width * scale} × {layout.height * scale}
           </span>
         </div>
         <span className="visualize-count">
-          {LAYOUTS.findIndex((l) => l.id === layoutId) + 1} / 47
+          {LAYOUTS.findIndex((l) => l.id === layoutId) + 1} / {LAYOUTS.length}
         </span>
       </header>
       <div className="visualize-body">
@@ -173,7 +207,10 @@ export function VisualizeStage({
               onClick={() =>
                 select(
                   LAYOUTS[
-                    (LAYOUTS.findIndex((l) => l.id === layoutId) + 46) % 47
+                    (LAYOUTS.findIndex((l) => l.id === layoutId) +
+                      LAYOUTS.length -
+                      1) %
+                      LAYOUTS.length
                   ].id,
                 )
               }
@@ -186,7 +223,8 @@ export function VisualizeStage({
               onClick={() =>
                 select(
                   LAYOUTS[
-                    (LAYOUTS.findIndex((l) => l.id === layoutId) + 1) % 47
+                    (LAYOUTS.findIndex((l) => l.id === layoutId) + 1) %
+                      LAYOUTS.length
                   ].id,
                 )
               }
@@ -225,7 +263,7 @@ export function VisualizeStage({
             </label>
             <button
               className="primary-button"
-              disabled={busy}
+              disabled={busy || !!s.pending}
               aria-label="Export layout"
               onClick={exportLayout}
             >
@@ -236,11 +274,13 @@ export function VisualizeStage({
               )}{" "}
               {busy ? "Rendering…" : "Export"}
             </button>
-            {job?.status === "complete" && job.result && (
-              <a className="layout-download" href={job.result.url} download>
-                Download {format === "png" ? "PNG" : "JPEG"}
-              </a>
-            )}
+            {job?.status === "complete" &&
+              job.result &&
+              job.revision === p.revision && (
+                <a className="layout-download" href={job.result.url} download>
+                  Download {format === "png" ? "PNG" : "JPEG"}
+                </a>
+              )}
           </div>
           {(error || job?.error) && (
             <p role="alert" className="layout-error">

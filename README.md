@@ -29,6 +29,8 @@ The first launch generates **Alpine dusk** and two other sample images on your c
 3. Adjust the controls on the right. Drag the **Compare** divider to reveal the original. On small screens, the buttons at the bottom corners open the styles and properties drawers.
 4. Choose **Export** for artwork or **Visualize** for a framed composition. Choose **Project** for an editable `.ascii.json` package. Older `.form.json` files and embedded recipes still open.
 
+**Restyle** advances to the next style on the same source. **Shuffle** replaces the source with another original photo from the library and keeps the look. **Inspire** changes the photo, style, and color preset together. Undo reverses each action in one step. **Compare** supports dragging, arrow keys, Home, End, and Escape. Use the left and right arrow keys in **Visualize** to browse layouts.
+
 If an output becomes disconnected, the library and the canvas show a labeled preview of the most recent connected version in undo history, when available. **Restore last connected version** brings it back as an undoable edit.
 
 The **Accessibility settings** button in the header offers higher contrast, larger text, reduced motion, and a switch for single-key shortcuts. Settings stay in this browser. Use Tab to reach the workspace switcher and the arrow keys to change views.

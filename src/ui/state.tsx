@@ -77,7 +77,19 @@ export function useStudio() {
       !ref.current ||
       (ref.current.id === p.id && p.revision >= ref.current.revision)
     ) {
-      if (ref.current?.id !== p.id) setPreviewTime(0);
+      if (ref.current?.id !== p.id) {
+        setPreviewTime(0);
+        setHoverStyle(undefined);
+        setPropertyGroup("settings");
+        const url = new URL(location.href);
+        if (
+          url.searchParams.has("project") &&
+          url.searchParams.get("project") !== p.id
+        ) {
+          url.searchParams.set("project", p.id);
+          window.history.replaceState(window.history.state, "", url);
+        }
+      }
       ref.current = p;
       setProject(p);
       localStorage.setItem("form-project", p.id);
@@ -238,34 +250,31 @@ export function useStudio() {
     return () => events.close();
   }, [project?.id, accept, notice, acceptAiJobs]);
   const send = useCallback(
-    (commands: Command[] | unknown[]) => {
+    (commands: unknown[] | ((current: Project) => Command[])) => {
       const id = ref.current?.id;
       if (!id) return Promise.resolve(undefined);
       setPending((n) => n + 1);
       const task = queue.current
         .catch(() => {})
         .then(async () => {
-          let current =
-            ref.current?.id === id
-              ? ref.current
-              : await api<Project>("/projects/" + id);
-          try {
+          const save = async (current: Project) => {
             const p = await api<Project>(`/projects/${id}/commands`, {
-              revision: current!.revision,
-              commands,
+              revision: current.revision,
+              commands:
+                typeof commands === "function" ? commands(current) : commands,
             });
             accept(p);
             return p;
+          };
+          try {
+            return await save(
+              ref.current?.id === id
+                ? ref.current
+                : await api<Project>("/projects/" + id),
+            );
           } catch (e) {
-            if (e instanceof ApiError && e.status === 409) {
-              current = await api<Project>("/projects/" + id);
-              const p = await api<Project>(`/projects/${id}/commands`, {
-                revision: current.revision,
-                commands,
-              });
-              accept(p);
-              return p;
-            }
+            if (e instanceof ApiError && e.status === 409)
+              return save(await api<Project>("/projects/" + id));
             throw e;
           }
         })
@@ -276,16 +285,6 @@ export function useStudio() {
         .finally(() => setPending((n) => n - 1));
       queue.current = task;
       return task;
-    },
-    [accept, notice],
-  );
-  const chooseProject = useCallback(
-    async (id: string) => {
-      try {
-        accept(await api("/projects/" + id), true);
-      } catch (e) {
-        notice((e as Error).message);
-      }
     },
     [accept, notice],
   );
@@ -406,7 +405,6 @@ export function useStudio() {
     notice,
     accept,
     refresh,
-    chooseProject,
     history,
     importFile,
     toggleFavorite,
