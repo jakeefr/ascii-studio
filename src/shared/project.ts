@@ -62,7 +62,7 @@ export function createProject(
 ): Project {
   const now = new Date().toISOString();
   return projectSchema.parse({
-    schema: "form-studio/v1",
+    schema: "ascii-studio/v1",
     id: crypto.randomUUID(),
     name,
     revision: 0,
@@ -318,10 +318,34 @@ export function applyCommands(
         n.manual = structuredClone(c.manual);
         break;
       }
-      case 'edit-manual-region':
-      case 'remove-manual-region':{
-        const n=getNode(p,c.nodeId);if(n.type!=='style'||!n.manual)throw Error('Choose a manual style region');const regions=n.manual.regions,index=c.regionId?regions.findIndex(r=>r.id===c.regionId):c.index??-1,old=regions[index];if(!old)throw Error('Manual region no longer exists');if(!c.regionId&&(!c.expected||Object.entries(c.expected).some(([key,value])=>old[key as keyof typeof old]!==value)))throw Error('Manual region changed; read the current region and retry');
-        if(c.type==='remove-manual-region')regions.splice(index,1);else regions[index]={...c.region,id:old.id||c.region.id||crypto.randomUUID()};break;
+      case "edit-manual-region":
+      case "remove-manual-region": {
+        const n = getNode(p, c.nodeId);
+        if (n.type !== "style" || !n.manual)
+          throw Error("Choose a manual style region");
+        const regions = n.manual.regions,
+          index = c.regionId
+            ? regions.findIndex((r) => r.id === c.regionId)
+            : (c.index ?? -1),
+          old = regions[index];
+        if (!old) throw Error("Manual region no longer exists");
+        if (
+          !c.regionId &&
+          (!c.expected ||
+            Object.entries(c.expected).some(
+              ([key, value]) => old[key as keyof typeof old] !== value,
+            ))
+        )
+          throw Error(
+            "Manual region changed; read the current region and retry",
+          );
+        if (c.type === "remove-manual-region") regions.splice(index, 1);
+        else
+          regions[index] = {
+            ...c.region,
+            id: old.id || c.region.id || crypto.randomUUID(),
+          };
+        break;
       }
       case "append-stroke":
       case "append-region": {
@@ -334,7 +358,13 @@ export function applyCommands(
             n.manual.strokes.push(structuredClone(c.stroke));
           else {
             const { x, y, w, h } = c.region;
-            n.manual.regions.push({ x, y, w, h,...(c.region.id?{id:c.region.id}:{}) });
+            n.manual.regions.push({
+              x,
+              y,
+              w,
+              h,
+              ...(c.region.id ? { id: c.region.id } : {}),
+            });
           }
         } else {
           n.processing = processingSchema.parse({
@@ -503,7 +533,7 @@ export function encodeRecipe(p: Project): string {
     visualization,
   } = p;
   const payload = {
-    schema: "form-studio/recipe-v1",
+    schema: "ascii-studio/recipe-v1",
     nodes: nodes.map(({ assetId, ...n }) => n),
     edges,
     outputId,
@@ -515,7 +545,7 @@ export function encodeRecipe(p: Project): string {
   };
   const bytes = new TextEncoder().encode(JSON.stringify(payload));
   return (
-    "form:v1:" +
+    "ascii:v1:" +
     btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join(""))
       .replace(/\+/g, "-")
       .replace(/\//g, "_")
@@ -535,18 +565,23 @@ export function decodeRecipe(
   | "animation"
   | "visualization"
 > {
-  if (code.length > 100000 || !code.startsWith("form:v1:"))
-    throw new Error("Use a Form Studio v1 recipe");
-  const b = atob(code.slice(8).replace(/-/g, "+").replace(/_/g, "/"));
+  const prefix = /^(ascii|form):v1:/.exec(code)?.[0];
+  if (code.length > 100000 || !prefix)
+    throw new Error("Use an ASCII Studio v1 recipe");
+  const b = atob(
+    code.slice(prefix.length).replace(/-/g, "+").replace(/_/g, "/"),
+  );
   const data = JSON.parse(
     new TextDecoder().decode(Uint8Array.from(b, (c) => c.charCodeAt(0))),
   );
-  if (data.schema !== "form-studio/recipe-v1")
+  if (
+    !["ascii-studio/recipe-v1", "form-studio/recipe-v1"].includes(data.schema)
+  )
     throw new Error("Unsupported recipe version");
   const p = projectSchema.parse({
     ...createProject(),
     ...data,
-    schema: "form-studio/v1",
+    schema: "ascii-studio/v1",
   });
   validateGraph(p);
   const {

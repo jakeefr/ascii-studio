@@ -386,8 +386,8 @@ function compose(input: Canvas, p: Project) {
     x.font = `${w * 0.012}px "Geist Mono",monospace`;
     x.fillText(
       kind === "cover"
-        ? "FORM / ORIGINAL STUDY"
-        : "FORM STUDIO     A STUDY IN TEXTURE",
+        ? "ASCII / ORIGINAL STUDY"
+        : "ASCII STUDIO     A STUDY IN TEXTURE",
       w * inset,
       h * 0.07,
     );

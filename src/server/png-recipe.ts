@@ -1,6 +1,13 @@
 import { decodeRecipe } from "../shared/project.js";
 const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-  keyword = "FormStudioRecipe";
+  keyword = "AsciiStudioRecipe";
+function recipeOffset(data: Buffer) {
+  for (const key of [keyword, "FormStudioRecipe"]) {
+    if (data.subarray(0, key.length + 1).equals(Buffer.from(key + "\0")))
+      return key.length + 1;
+  }
+  return 0;
+}
 function checksum(bytes: Buffer) {
   let c = 0xffffffff;
   for (const b of bytes) {
@@ -24,9 +31,7 @@ function chunks(png: Buffer) {
       raw = png.subarray(offset, offset + 12 + length);
     if (
       type === "tEXt" &&
-      data
-        .subarray(0, keyword.length + 1)
-        .equals(Buffer.from(keyword + "\0")) &&
+      recipeOffset(data) > 0 &&
       checksum(raw.subarray(4, -4)) !== raw.readUInt32BE(raw.length - 4)
     )
       throw Error("PNG recipe checksum is invalid");
@@ -56,15 +61,7 @@ export function attachPngRecipe(png: Buffer, recipe: string): Buffer {
   return Buffer.concat([
     signature,
     ...parts
-      .filter(
-        (c) =>
-          !(
-            c.type === "tEXt" &&
-            c.data
-              .subarray(0, keyword.length + 1)
-              .equals(Buffer.from(keyword + "\0"))
-          ),
-      )
+      .filter((c) => !(c.type === "tEXt" && recipeOffset(c.data) > 0))
       .flatMap((c) => (c.type === "IEND" ? [chunk, c.raw] : [c.raw])),
   ]);
 }
@@ -77,19 +74,16 @@ export function readPngRecipe(png: Buffer): string | undefined {
   );
   if (external)
     throw Error(
-      "This rendered PNG contains an ASCII Magic recipe. Its proprietary settings are not imported by the Form Studio recipe reader. The image is preserved; no hidden original pixels or settings were recovered.",
+      "This rendered PNG contains an ASCII Magic recipe. Its proprietary settings are not imported by the ASCII Studio recipe reader. The image is preserved; no hidden original pixels or settings were recovered.",
     );
   const found = parts.find(
-    (c) =>
-      c.type === "tEXt" &&
-      c.data
-        .subarray(0, keyword.length + 1)
-        .equals(Buffer.from(keyword + "\0")),
+    (c) => c.type === "tEXt" && recipeOffset(c.data) > 0,
   );
   if (!found) return;
-  if (found.data.length > 100000 + keyword.length + 1)
+  const offset = recipeOffset(found.data);
+  if (found.data.length > 100000 + offset)
     throw Error("Embedded PNG recipe is too large");
-  const code = found.data.subarray(keyword.length + 1).toString("utf8");
+  const code = found.data.subarray(offset).toString("utf8");
   decodeRecipe(code);
   return code;
 }

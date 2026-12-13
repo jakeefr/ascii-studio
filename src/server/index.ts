@@ -15,7 +15,7 @@ try {
     vite = await createServer();
     await vite.listen();
     vite.printUrls();
-  } else console.log(`Form Studio: http://127.0.0.1:${port}`);
+  } else console.log(`ASCII Studio: http://127.0.0.1:${port}`);
 } catch (e: any) {
   if (e.code === "EADDRINUSE") {
     console.error(

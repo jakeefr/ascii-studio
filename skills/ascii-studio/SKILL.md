@@ -1,11 +1,11 @@
 ---
-name: form-studio
-description: Create and refine local image/video effects in Form Studio from real chat attachments, using Studio/Flow projects. Use when the user asks for ASCII, dither, halftone, pixel, print, glass or other source-image treatments, a mood/vibe variation, local graphic exports, or Form Studio control.
+name: ascii-studio
+description: Create and refine local image/video effects in ASCII Studio from real chat attachments, using Studio/Flow projects. Use when the user asks for ASCII, dither, halftone, pixel, print, glass or other source-image treatments, a mood/vibe variation, local graphic exports, or ASCII Studio control.
 ---
 
-# Form Studio
+# ASCII Studio
 
-Use the `form-studio` MCP tools. The local studio is at http://127.0.0.1:4317 and auto-starts when tools connect. No image model, API key or extra studio subscription is required for deterministic effects. Interpret the user's tone/vibe yourself and translate it into the actual schema; do not call another LLM.
+Use the `ascii-studio` MCP tools. The local studio is at http://127.0.0.1:4317 and auto-starts when tools connect. No image model, API key or extra studio subscription is required for deterministic effects. Interpret the user's tone/vibe yourself and translate it into the actual schema; do not call another LLM.
 
 Local image-conditioned generation and AI depth use the studio's private local runtime. These are separate from deterministic realtime styles. Use the live capability/schema tools to choose the requested operation.
 
@@ -72,7 +72,7 @@ Character-data exports describe a glyph grid, not arbitrary raster output. If te
 
 ## Tool reconnect fallback
 
-When this host has not refreshed its MCP catalog yet, run the helper from the Form Studio repository root:
+When this host has not refreshed its MCP catalog yet, run the helper from the ASCII Studio repository root:
 
 `node --import tsx scripts/studio-cli.ts <tool_name> <arguments_json>`
 

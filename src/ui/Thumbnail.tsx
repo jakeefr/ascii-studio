@@ -1,3 +1,4 @@
+import { ImageOff } from "lucide-react";
 import { memo, useEffect, useRef, useState } from "react";
 
 // One observer for the catalog and layout libraries, with a small prefetch margin.
@@ -22,6 +23,7 @@ export const Thumbnail = memo(function Thumbnail({
   alt?: string;
 }) {
   const ref = useRef<HTMLImageElement>(null);
+  const [failed, setFailed] = useState<string>();
   const [visible, setVisible] = useState(false);
   useEffect(() => {
     const el = ref.current!;
@@ -32,8 +34,15 @@ export const Thumbnail = memo(function Thumbnail({
       callbacks.delete(el);
     };
   }, []);
+  if (failed === src)
+    return (
+      <span className="thumbnail-missing" title="Preview unavailable">
+        <ImageOff size={16} aria-hidden />
+      </span>
+    );
   return (
     <img
+      onError={() => setFailed(src)}
       ref={ref}
       src={visible ? src : undefined}
       alt={alt}

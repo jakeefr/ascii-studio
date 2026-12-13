@@ -1,6 +1,8 @@
 import { useState, useRef, useEffect, lazy, Suspense } from "react";
 import {
   Asterisk,
+  Accessibility,
+  ArrowUpRight,
   Undo2,
   Redo2,
   ZoomIn,
@@ -34,7 +36,11 @@ import { baseText } from "../shared/model.js";
 import { baseShape } from "../shared/shapes.js";
 import { processingSchema } from "../shared/processing.js";
 import { outputSettings } from "../shared/output.js";
-import { connectedNodes, sourceForNode } from "../shared/source.js";
+import {
+  connectedNodes,
+  sourceForNode,
+  hasPreviewInput,
+} from "../shared/source.js";
 import { selectStyleCommands } from "../shared/project.js";
 const Flow = lazy(async () => ({ default: (await import("./Flow.js")).Flow }));
 const VisualizeDialog = lazy(async () => ({
@@ -88,6 +94,7 @@ export default function App() {
     p?.nodes.find((n) => n.type === "style") ||
     p?.nodes[0];
   const importClick = () => input.current?.click();
+  const renderable = !!p && hasPreviewInput(p);
   const activeSource = p ? sourceForNode(p, p.outputId)?.assetId : undefined;
   useEffect(() => {
     setZoom(1);
@@ -123,7 +130,14 @@ export default function App() {
           setRightOpen(false);
         }
       }
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (
+        e.metaKey ||
+        e.ctrlKey ||
+        e.altKey ||
+        s.accessibility.disableShortcuts ||
+        e.repeat
+      )
+        return;
       if (e.key === "/") {
         e.preventDefault();
         setLeftOpen(true);
@@ -135,7 +149,7 @@ export default function App() {
         );
       }
       if (e.key === "?") setModal("shortcuts");
-      if (e.key.toLowerCase() === "c" && view === "Studio")
+      if (e.key.toLowerCase() === "c" && view === "Studio" && renderable)
         setCompare((v) => !v);
       if (e.key === "0") setZoom(1);
       if (e.key.toLowerCase() === "f") {
@@ -162,6 +176,8 @@ export default function App() {
     };
   }, [
     s.history,
+    renderable,
+    s.accessibility.disableShortcuts,
     s.importFile,
     modal,
     view,
@@ -440,6 +456,9 @@ export default function App() {
   return (
     <div
       className="app"
+      data-contrast={s.accessibility.contrast}
+      data-large-text={s.accessibility.largeText}
+      data-reduce-motion={s.reduceMotion}
       onDragOver={(e) => {
         if (e.dataTransfer.types.includes("Files")) {
           e.preventDefault();
@@ -462,19 +481,22 @@ export default function App() {
         data-testid="media-import"
         className="hidden-file"
         type="file"
-        accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,image/avif,video/*,.form.json"
+        accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,image/avif,video/*,.ascii.json,.form.json"
         onChange={(e) => {
           if (e.target.files?.[0]) void s.importFile(e.target.files[0]);
           e.currentTarget.value = "";
         }}
       />
+      <a className="skip-link" href="#workspace">
+        Skip to workspace
+      </a>
       <header className="app-header">
         <div className="brand">
           <span className="brand-symbol">
             <img src="/mark.svg" width="27" height="27" alt="" />
           </span>
           <span>
-            Form<span className="brand-studio">Studio</span>
+            ASCII<span className="brand-studio"> Studio</span>
           </span>
         </div>
         <div role="tablist" aria-label="Workspace" className="workspace-tabs">
@@ -482,7 +504,26 @@ export default function App() {
             <button
               key={v}
               role="tab"
+              id={"workspace-" + v}
+              aria-controls="workspace"
               aria-selected={view === v}
+              tabIndex={view === v ? 0 : -1}
+              onKeyDown={(e) => {
+                if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key))
+                  return;
+                e.preventDefault();
+                const next =
+                  e.key === "Home"
+                    ? "Studio"
+                    : e.key === "End"
+                      ? "Flow"
+                      : v === "Studio"
+                        ? "Flow"
+                        : "Studio";
+                setView(next);
+                setCompare(false);
+                document.getElementById("workspace-" + next)?.focus();
+              }}
               onClick={() => {
                 setView(v);
                 setCompare(false);
@@ -581,6 +622,7 @@ export default function App() {
           </button>
           <button
             className={"icon-button " + (compare ? "active" : "")}
+            disabled={!renderable}
             aria-label="Compare before and after"
             title="Compare before and after (C)"
             aria-pressed={compare}
@@ -617,6 +659,25 @@ export default function App() {
           </button>
         </div>
         <div className="header-end">
+          <a
+            className="maker"
+            href="https://twitter.com/jxkedevs"
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="Made by @jxkedevs on Twitter (opens in a new tab)"
+          >
+            Made by <strong>@jxkedevs</strong>
+            <ArrowUpRight size={13} aria-hidden />
+          </a>
+          <button
+            className="icon-button access-button"
+            title="Accessibility settings"
+            aria-label="Accessibility settings"
+            aria-haspopup="dialog"
+            onClick={() => setModal("accessibility")}
+          >
+            <Accessibility size={18} />
+          </button>
           <button
             className="local-status"
             onClick={() => setModal("connect")}
@@ -638,6 +699,10 @@ export default function App() {
       </header>
       <main
         ref={bodyRef}
+        id="workspace"
+        tabIndex={-1}
+        aria-labelledby={"workspace-" + view}
+        role="tabpanel"
         className={"studio-body " + (!leftOpen ? "left-collapsed" : "")}
       >
         <Resizable
@@ -699,7 +764,7 @@ export default function App() {
         >
           <PanelLeftClose size={13} />
         </button>
-        <span className="status-message">
+        <span className="status-message" role="status" aria-atomic="true">
           {s.pending ? <span className="saving-dot" /> : <Check size={11} />}{" "}
           {status}
         </span>
@@ -777,8 +842,77 @@ export default function App() {
           <VisualizeDialog s={s} onClose={() => setModal("")} />
         </Suspense>
       )}
+      {modal === "accessibility" && (
+        <Modal title="Accessibility" onClose={() => setModal("")}>
+          <div className="access-settings">
+            {(
+              [
+                [
+                  "contrast",
+                  "High contrast",
+                  "Brighten text, panel outlines and focus indicators.",
+                ],
+                [
+                  "largeText",
+                  "Larger text",
+                  "Increase text size in the catalog, settings and menus.",
+                ],
+                [
+                  "reduceMotion",
+                  "Reduce motion",
+                  "Skip interface animations and animated zoom transitions.",
+                ],
+                [
+                  "disableShortcuts",
+                  "Disable single-key shortcuts",
+                  "Keep typing and screen-reader shortcuts from triggering editor actions.",
+                ],
+              ] as const
+            ).map(([key, label, description]) => (
+              <label key={key} className="access-option">
+                <span>
+                  {label}
+                  <small id={key + "-hint"}>{description}</small>
+                </span>
+                <input
+                  type="checkbox"
+                  aria-label={label}
+                  aria-describedby={key + "-hint"}
+                  checked={s.accessibility[key]}
+                  onChange={() =>
+                    s.setAccessibility((prev) => ({
+                      ...prev,
+                      [key]: !prev[key],
+                    }))
+                  }
+                />
+              </label>
+            ))}
+            <button
+              className="soft-button"
+              onClick={() => setModal("shortcuts")}
+            >
+              Keyboard shortcuts
+            </button>
+            <a
+              className="maker mobile-maker"
+              href="https://twitter.com/jxkedevs"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Made by <strong>@jxkedevs</strong>
+              <ArrowUpRight size={13} aria-hidden />
+            </a>
+          </div>
+        </Modal>
+      )}
       {modal === "shortcuts" && (
         <Modal title="Keyboard shortcuts" onClose={() => setModal("")}>
+          {s.accessibility.disableShortcuts && (
+            <p className="empty-note">
+              Single-key shortcuts are disabled in Accessibility.
+            </p>
+          )}
           <dl className="shortcuts">
             {[
               ["Search styles", "/"],
@@ -818,7 +952,7 @@ export default function App() {
               your image and ask for the treatment you want.
             </p>
             <div className="example-prompt">
-              “Use Form Studio to give this image a quiet, grainy print
+              “Use ASCII Studio to give this image a quiet, grainy print
               treatment. Keep my original image and show me a preview.”
             </div>
             <p>

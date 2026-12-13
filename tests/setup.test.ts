@@ -8,6 +8,6 @@ it("preserves unrelated project MCP servers and top-level configuration", () => 
   const merged = mergeMcpConfig(original, { command: "node.exe" });
   expect(merged.mcpServers.other).toEqual(original.mcpServers.other);
   expect(merged.preferences).toEqual(original.preferences);
-  expect(merged.mcpServers["form-studio"]).toEqual({ command: "node.exe" });
-  expect(original.mcpServers).not.toHaveProperty("form-studio");
+  expect(merged.mcpServers["ascii-studio"]).toEqual({ command: "node.exe" });
+  expect(original.mcpServers).not.toHaveProperty("ascii-studio");
 });

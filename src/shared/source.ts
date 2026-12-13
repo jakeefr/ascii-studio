@@ -37,3 +37,26 @@ export function sourceForNode(
     if (source) return source;
   }
 }
+
+// Incomplete graphs are valid while editing, but cannot be rendered.
+export function hasPreviewInput(
+  project: Project,
+  target = project.outputId,
+): boolean {
+  const seen = new Set<string>();
+  function ready(id: string): boolean {
+    if (seen.has(id)) return true; // Project validation already rules out cycles.
+    seen.add(id);
+    const node = project.nodes.find((n) => n.id === id);
+    if (!node) return false;
+    if (node.type === "source")
+      return !!node.assetId || node.mode === "gradient";
+    const inputs = project.edges.filter((e) => e.target === id);
+    if (node.type === "shape" && !inputs.length) return true;
+    return (
+      inputs.length === (node.type === "blend" ? 2 : 1) &&
+      inputs.every((e) => ready(e.source))
+    );
+  }
+  return ready(target);
+}

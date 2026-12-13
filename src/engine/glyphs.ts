@@ -203,13 +203,13 @@ export function exportGlyphs(
   if (format === "md") return "```text\n" + lines.join("\n") + "\n```\n";
   if (format === "json")
     return JSON.stringify(
-      { format: "form-studio/glyph-grid", version: 1, ...meta, ...grid },
+      { format: "ascii-studio/glyph-grid", version: 1, ...meta, ...grid },
       null,
       2,
     );
   if (format === "html")
     return (
-      '<!doctype html><html lang="en"><meta charset="utf-8"><title>Form Studio character export</title><style>body{margin:0;background:' +
+      '<!doctype html><html lang="en"><meta charset="utf-8"><title>ASCII Studio character export</title><style>body{margin:0;background:' +
       grid.background +
       "}pre{margin:0;font:" +
       grid.fontSize +

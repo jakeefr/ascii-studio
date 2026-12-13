@@ -8,7 +8,39 @@ import type {
   InferenceOptions,
   LocalAiStatus,
 } from "../shared/inference.js";
+const accessibilityDefaults = {
+  contrast: false,
+  largeText: false,
+  reduceMotion: false,
+  disableShortcuts: false,
+};
 export function useStudio() {
+  const [accessibility, setAccessibility] = useState(() => {
+    try {
+      const stored = JSON.parse(
+        localStorage.getItem("ascii-accessibility") || "{}",
+      );
+      return {
+        ...accessibilityDefaults,
+        ...stored,
+      } as typeof accessibilityDefaults;
+    } catch {
+      return accessibilityDefaults;
+    }
+  });
+  const [systemMotion, setSystemMotion] = useState(
+    () => matchMedia("(prefers-reduced-motion: reduce)").matches,
+  );
+  const reduceMotion = systemMotion || accessibility.reduceMotion;
+  useEffect(() => {
+    const query = matchMedia("(prefers-reduced-motion: reduce)");
+    const change = () => setSystemMotion(query.matches);
+    query.addEventListener("change", change);
+    return () => query.removeEventListener("change", change);
+  }, []);
+  useEffect(() => {
+    localStorage.setItem("ascii-accessibility", JSON.stringify(accessibility));
+  }, [accessibility]);
   const [aiJobs, setAiJobs] = useState<InferenceJob[]>([]),
     [aiStatus, setAiStatus] = useState<LocalAiStatus>();
   const aiSeen = useRef(new Set<string>());
@@ -258,7 +290,7 @@ export function useStudio() {
     [accept, notice],
   );
   const history = useCallback(
-    async (direction: "undo" | "redo") => {
+    async (direction: "undo" | "redo" | "restore-connected") => {
       await queue.current;
       const p = ref.current;
       if (!p) return;
@@ -276,7 +308,7 @@ export function useStudio() {
     async (file: File) => {
       setPending((n) => n + 1);
       try {
-        if (file.name.toLowerCase().endsWith(".form.json")) {
+        if (/\.(ascii|form)\.json$/i.test(file.name)) {
           if (file.size > 180e6)
             throw new Error("Choose a project package smaller than 180 MB.");
           accept(
@@ -347,6 +379,9 @@ export function useStudio() {
     [favorites, notice],
   );
   return {
+    accessibility,
+    setAccessibility,
+    reduceMotion,
     aiJobs,
     aiStatus,
     refreshAI,

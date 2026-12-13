@@ -124,7 +124,7 @@ export function renderLayout(
     text(words, a + 14, b + 9, 13, fg, 500, w - 25);
   };
   const brand = (color = ink) => {
-    text("FORM / STUDIES", 40, 30, 17, color, 600);
+    text("ASCII / STUDIES", 40, 30, 17, color, 600);
     text("Work     Journal     About", 705, 32, 13, color);
   };
   const bars = (
@@ -161,7 +161,7 @@ export function renderLayout(
     fill("#e9eae4", a, b, w, 27, 8);
     for (let i = 0; i < 3; i++)
       dot(a + 14 + i * 12, b + 13, 3, ["#e58b7a", "#dfc36e", "#91b996"][i]);
-    text("form.studio", a + w * 0.42, b + 8, 9, muted);
+    text("ASCII Studio", a + w * 0.42, b + 8, 9, muted);
   };
   fill(paper, 0, 0, 1000, H);
   switch (id) {
@@ -234,7 +234,7 @@ export function renderLayout(
       break;
     case "sign-in":
       art(0, 0, 490, H);
-      text("FORM / STUDIES", 555, 54, 14, ink, 600);
+      text("ASCII / STUDIES", 555, 54, 14, ink, 600);
       text("Welcome back.", 555, 169, 42, ink, 500);
       text("A little space for your next idea.", 555, 229, 16, muted);
       for (let i = 0; i < 2; i++) {
@@ -248,7 +248,7 @@ export function renderLayout(
       fill("#e0e3d9", 0, 0, 1000, H);
       card(55, 65, 890, H - 130, "#ffffff", 20);
       art(55, 65, 460, H - 130, 20);
-      text("FORM.STUDIO / NOTES", 555, 115, 14, muted);
+      text("ASCII STUDIO / NOTES", 555, 115, 14, muted);
       text(title, 555, 170, 43, ink, 500, 345);
       text("A fresh point of view.", 555, 330, 17, muted);
       break;
@@ -266,7 +266,7 @@ export function renderLayout(
     case "dashboard":
       fill("#e6e9e1", 0, 0, 1000, H);
       fill("#ffffff", 0, 0, 180, H);
-      text("FORM", 28, 30, 24, ink, 600);
+      text("ASCII", 28, 30, 24, ink, 600);
       ["Overview", "Collections", "Activity", "Settings"].forEach((t, i) => {
         if (!i) fill("#e5eadf", 16, 110 + i * 44, 148, 34, 7);
         text(t, 30, 119 + i * 44, 13);
@@ -307,7 +307,7 @@ export function renderLayout(
     case "music-desktop":
       fill("#191d1b", 0, 0, 1000, H);
       fill("#111411", 0, 0, 175, H);
-      text("SOUND / FORM", 24, 29, 17, "#ffffff", 600);
+      text("SOUND / ASCII", 24, 29, 17, "#ffffff", 600);
       ["Listen now", "Browse", "Your library", "Made for you"].forEach((t, i) =>
         text(t, 25, 110 + i * 40, 13, "#a8b1a8"),
       );
@@ -475,7 +475,7 @@ export function renderLayout(
         card(345, 200, 310, 205, accent, 18);
         art(345, 200, 310, 205, 18);
         fill("#00000033", 345, 200, 310, 205, 18);
-        text("FORM / EVERYDAY", 365, 221, 13, "#ffffff", 600);
+        text("ASCII / EVERYDAY", 365, 221, 13, "#ffffff", 600);
         text("••••  2048", 365, 350, 19, "#ffffff");
         text("Recent moments", 350, 454, 17, ink, 500);
         for (let i = 0; i < 3; i++) {
@@ -503,7 +503,7 @@ export function renderLayout(
       break;
     case "post-statement":
       fill(ink, 0, 0, 1000, H);
-      text("FORM / STUDIES", 65, 55, 20, paper, 500);
+      text("ASCII / STUDIES", 65, 55, 20, paper, 500);
       text(title, 65, 155, 96, paper, 500, 860);
       art(65, 435, 870, 690, 5);
       text("A different way of seeing.", 65, H - 70, 20, paper);
@@ -539,7 +539,7 @@ export function renderLayout(
     case "story":
       art(0, 0, 1000, H);
       fill("#00000044", 0, 0, 1000, H);
-      text("FORM / STUDIES", 65, 100, 24, "#ffffff", 500);
+      text("ASCII / STUDIES", 65, 100, 24, "#ffffff", 500);
       line(65, 165, 870, "#ffffff77", 2);
       text("A NEW PERSPECTIVE", 65, H - 580, 22, "#ffffff");
       text(title, 65, H - 500, 103, "#ffffff", 500, 870);
@@ -558,7 +558,7 @@ export function renderLayout(
     case "banner":
       art(370, 0, 630, H);
       fill(ink, 0, 0, 370, H);
-      text("FORM / STUDIES", 40, 40, 15, paper, 500);
+      text("ASCII / STUDIES", 40, 40, 15, paper, 500);
       text(title, 40, 110, 41, paper, 500, 300);
       text("A new perspective.", 40, H - 55, 17, paper);
       break;
@@ -581,7 +581,7 @@ export function renderLayout(
       text("CONVERSATIONS ON SEEING", 55, 948, 17, "#ffffff");
       break;
     case "poster-exhibition":
-      text("FORM / EXHIBITIONS", 65, 65, 20, ink, 500);
+      text("ASCII / EXHIBITIONS", 65, 65, 20, ink, 500);
       text(title, 65, 155, 91, ink, 500, 870);
       art(65, 360, 870, 710);
       line(65, 1130, 870);
@@ -651,7 +651,7 @@ export function renderLayout(
       x.translate(360, 230);
       x.rotate(-0.12);
       card(-250, -140, 500, 280, ink, 5);
-      text("FORM / STUDIES", -217, -108, 24, paper, 500);
+      text("ASCII / STUDIES", -217, -108, 24, paper, 500);
       text(title, -217, 35, 32, paper, 500, 430);
       x.restore();
       x.save();
@@ -661,7 +661,7 @@ export function renderLayout(
       art(-250, -140, 230, 280, 5);
       text("Alex Morgan", 10, -93, 22, ink, 500);
       text("Independent creative", 10, -55, 13, muted);
-      text("hello@form.example", 10, 75, 13, muted);
+      text("hello@ascii.example", 10, 75, 13, muted);
       x.restore();
       break;
     case "ticket":
@@ -743,7 +743,7 @@ export function renderLayout(
       x.translate(365, 220);
       x.rotate(-0.15);
       card(-260, -153, 520, 306, ink, 22);
-      text("FORM / EVERYDAY", -230, -120, 19, paper, 500);
+      text("ASCII / EVERYDAY", -230, -120, 19, paper, 500);
       fill("#c5b785", -225, -50, 57, 44, 8);
       text("••••  ••••  ••••  2048", -225, 40, 28, paper);
       x.restore();
@@ -753,7 +753,7 @@ export function renderLayout(
       card(-260, -153, 520, 306, accent, 22);
       art(-260, -153, 520, 306, 22);
       fill("#00000033", -260, -153, 520, 306, 22);
-      text("FORM", -230, -120, 25, "#ffffff", 600);
+      text("ASCII", -230, -120, 25, "#ffffff", 600);
       text("ALEX MORGAN", -230, 100, 15, "#ffffff");
       dot(195, 95, 22, "#ffffffbb");
       dot(163, 95, 22, "#ffffff66");
@@ -785,7 +785,7 @@ export function renderLayout(
       }
       fill("#e8e0c8", 487, 70, 13, H - 70);
       fill("#e8e0c8", 80, 105, 840, 13);
-      text("FORM / THE PRINT ROOM", 120, 123, 17, paper, 500);
+      text("ASCII / THE PRINT ROOM", 120, 123, 17, paper, 500);
       fill("#e8e0c8", 55, H - 55, 890, 55);
       break;
   }

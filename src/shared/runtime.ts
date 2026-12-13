@@ -14,7 +14,9 @@ export async function ensureService() {
       const r = await fetch(APP_URL + "/api/health", {
         signal: AbortSignal.timeout(1000),
       });
-      return r.ok && (await r.json()).name === "Form Studio";
+      return (
+        r.ok && ["ASCII Studio", "Form Studio"].includes((await r.json()).name)
+      );
     } catch {
       return false;
     }

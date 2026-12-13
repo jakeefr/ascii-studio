@@ -37,6 +37,7 @@ export default defineConfig({
         "**/outputs/**",
         "**/.mcp.json*",
         "**/*.form.json",
+        "**/*.ascii.json",
       ],
     },
     proxy: {

@@ -290,7 +290,7 @@ describe("verified exports", () => {
     expect([img.width, img.height]).toEqual([192, 128]);
     const data = await q.wait((await q.start(p, { format: "json" })).id);
     const parsed = JSON.parse(await readFile(data.result!.path, "utf8"));
-    expect(parsed.format).toBe("form-studio/glyph-grid");
+    expect(parsed.format).toBe("ascii-studio/glyph-grid");
     expect(parsed.revision).toBe(0);
     expect(
       (await q.list()).some((j) => j.id === data.id && j.status === "complete"),
@@ -344,6 +344,34 @@ describe("verified exports", () => {
     metadata.timestamps.forEach((t, i) =>
       expect(Math.abs(t - a.timestamps![i])).toBeLessThan(0.001),
     );
+  });
+  it("holds a single still at the requested cadence and renders motion frame by frame", async () => {
+    const { store, p } = await setup();
+    const q = new ExportQueue(store);
+    for (const animated of [false, true]) {
+      p.animation.enabled = animated;
+      p.animation.amount = 100;
+      p.animation.speed = 1;
+      const done = await q.wait(
+        (await q.start(p, { format: "mp4", duration: 1, fps: 8 })).id,
+      );
+      expect(done.status, done.error).toBe("complete");
+      const meta = await probeVideo(done.result!.path);
+      expect(meta.timestamps).toHaveLength(8);
+      expect(meta.duration).toBeCloseTo(1, 2);
+      meta.timestamps!.forEach((time, i) => expect(time).toBeCloseTo(i / 8, 4));
+      const hashes = await execFileAsync(
+        "ffmpeg",
+        ["-v", "error", "-i", done.result!.path, "-f", "framemd5", "-"],
+        { encoding: "utf8", windowsHide: true },
+      );
+      const frames = hashes.stdout
+        .split("\n")
+        .filter((line) => line.startsWith("0,"))
+        .map((line) => line.split(",").at(-1));
+      expect(frames).toHaveLength(8);
+      if (animated) expect(new Set(frames).size).toBeGreaterThan(1);
+    }
   });
   it("cancels queued jobs without publishing partial files", async () => {
     const { store, p } = await setup();

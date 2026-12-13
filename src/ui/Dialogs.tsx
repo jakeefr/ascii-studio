@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useEffect, useRef, useState } from "react";
 import {
   X,
   Download,
@@ -15,7 +15,8 @@ import type { StudioState } from "./state.js";
 import { api, fileBase64 } from "./api.js";
 import { outputSettings } from "../shared/output.js";
 import type { Job, Project, PublicAsset } from "../shared/model.js";
-import { connectedNodes } from "../shared/source.js";
+import { PreviewImage, DisconnectedPreview } from "./PreviewImage.js";
+import { connectedNodes, hasPreviewInput } from "../shared/source.js";
 export function Modal({
   title,
   onClose,
@@ -28,8 +29,10 @@ export function Modal({
   wide?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    ref.current?.showModal();
+  useLayoutEffect(() => {
+    const dialog = ref.current!;
+    dialog.showModal();
+    return () => dialog.close();
   }, []);
   return (
     <dialog
@@ -86,6 +89,7 @@ export function ExportDialog({
     [error, setError] = useState("");
   const [working, setWorking] = useState(false);
   const p = s.project!;
+  const disconnected = format !== "project" && !hasPreviewInput(p);
   const activeVideo = connectedNodes(p).some((n) =>
     s.assets.some((a) => a.id === n.assetId && a.kind === "video"),
   );
@@ -93,14 +97,26 @@ export function ExportDialog({
     job && ["complete", "failed", "cancelled"].includes(job.status);
   useEffect(() => {
     if (!job || terminal) return;
-    const t = setInterval(
-      () =>
-        api<Job>("/jobs/" + job.id)
-          .then(setJob)
-          .catch((e) => setError(e.message)),
-      500,
-    );
-    return () => clearInterval(t);
+    let active = true,
+      delay = 25;
+    const poll = async () => {
+      try {
+        const update = await api<Job>("/jobs/" + job.id);
+        if (!active) return;
+        setJob(update);
+        if (!["queued", "running"].includes(update.status)) return;
+      } catch (e) {
+        if (!active) return;
+        setError((e as Error).message);
+      }
+      delay = Math.min(500, delay * 2);
+      timer = setTimeout(poll, delay);
+    };
+    let timer = setTimeout(poll, delay);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
   }, [job?.id, terminal]);
   async function start() {
     setError("");
@@ -411,9 +427,15 @@ export function ExportDialog({
             <Download size={16} />
           </a>
         )}
+        {disconnected && (
+          <p role="status" className="fine-print">
+            Connect a source in Flow or restore a connected version before
+            rendering. You can still save a portable project.
+          </p>
+        )}
         <button
           className="primary-button export-action"
-          disabled={!!busy || !!s.pending}
+          disabled={!!busy || !!s.pending || disconnected}
           onClick={start}
         >
           {busy
@@ -470,6 +492,7 @@ export function LibraryDialog({
           "References",
         ].map((t) => (
           <button
+            aria-pressed={tab === t}
             className={tab === t ? "active" : ""}
             key={t}
             onClick={() => setTab(t)}
@@ -494,11 +517,18 @@ export function LibraryDialog({
                 onClose();
               }}
             >
-              <img
-                loading="lazy"
-                src={`/api/projects/${p.id}/preview?width=320&v=${p.revision}`}
-                alt=""
-              />
+              {hasPreviewInput(p) ? (
+                <PreviewImage
+                  loading="lazy"
+                  src={`/api/projects/${p.id}/preview?width=320&v=${p.revision}`}
+                  alt=""
+                />
+              ) : (
+                <DisconnectedPreview
+                  key={p.id + ":" + p.revision}
+                  project={p}
+                />
+              )}
               <strong>{p.name}</strong>
               <small>
                 {p.width} × {p.height} ·{" "}
@@ -523,7 +553,7 @@ export function LibraryDialog({
             )
             .map((a) => (
               <div key={a.id} className="library-card">
-                <img
+                <PreviewImage
                   loading="lazy"
                   src={`/api/assets/${a.id}/thumbnail`}
                   alt=""
@@ -579,7 +609,7 @@ export function LibraryDialog({
                 download
               >
                 {["png", "jpeg"].includes(j.format) ? (
-                  <img alt="" src={j.result?.url} loading="lazy" />
+                  <PreviewImage alt="" src={j.result?.url} loading="lazy" />
                 ) : (
                   <FileImage size={24} />
                 )}
@@ -670,7 +700,7 @@ export function RecipeDialog({
         <label className="field">
           Apply a recipe
           <textarea
-            placeholder="Paste a Form Studio recipe"
+            placeholder="Paste an ASCII Studio recipe"
             value={input}
             onChange={(e) => setInput(e.target.value)}
           />

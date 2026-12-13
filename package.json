@@ -1,5 +1,5 @@
 {
-  "name": "form-studio",
+  "name": "ascii-studio",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -12,6 +12,7 @@
     "test": "vitest run",
     "check": "npm run typecheck && npm test",
     "check:repo": "node scripts/check-repo.mjs",
+    "benchmark": "node scripts/benchmark-render.mjs",
     "test:ui": "playwright test",
     "setup": "tsx scripts/setup.ts"
   },

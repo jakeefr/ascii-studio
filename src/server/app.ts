@@ -86,7 +86,7 @@ export async function buildApp({
   const ai = await new InferenceQueue(store, inferenceBackend, (job) => {
     broadcast({ type: "inference", job });
   }).init();
-  const jobs = new ExportQueue(store);
+  const jobs = new ExportQueue(store, { renderer: previewRenderer });
   const notify = (p: Project) => {
     broadcast({ type: "project", id: p.id, revision: p.revision });
   };
@@ -152,7 +152,7 @@ export async function buildApp({
     reply.code(status).send({ error: err.message || "The operation failed" });
   });
   app.get("/api/health", async () => ({
-    name: "Form Studio",
+    name: "ASCII Studio",
     version: "0.1.0",
     ready: true,
   }));
@@ -401,7 +401,7 @@ export async function buildApp({
     return p;
   });
   app.post("/api/projects/:id/:direction", async (req: any) => {
-    if (!["undo", "redo"].includes(req.params.direction))
+    if (!["undo", "redo", "restore-connected"].includes(req.params.direction))
       throw new Error("Unknown history operation");
     const revision = z.number().int().parse(req.body?.revision);
     const p = await store.history(
@@ -413,13 +413,13 @@ export async function buildApp({
     return p;
   });
   app.get("/api/projects/:id/preview", async (req: any, reply) => {
-    const p = await store.get(req.params.id);
     const q = z
       .object({
         width: z.coerce.number().int().min(16).max(1536).default(1080),
         height: z.coerce.number().int().min(16).max(1536).optional(),
         time: z.coerce.number().min(0).max(36000).default(0),
         node: z.string().optional(),
+        lastConnected: z.literal("true").optional(),
         original: z.enum(["true", "false"]).optional(),
         style: z.string().optional(),
         variant: z
@@ -441,6 +441,9 @@ export async function buildApp({
       })
       .strict()
       .parse(req.query);
+    const p = q.lastConnected
+      ? await store.connectedPreview(req.params.id)
+      : await store.get(req.params.id);
     const native = outputSettings(p, q.node);
     const factor = Math.min(
         q.width / native.width,
@@ -638,7 +641,7 @@ export async function buildApp({
       reply
         .type("text/html")
         .send(
-          "<h1>Form Studio</h1><p>The local renderer is ready. Build the interface to open Studio.</p>",
+          "<h1>ASCII Studio</h1><p>The local renderer is ready. Build the interface to open Studio.</p>",
         ),
     );
   if (bootstrapDemo && (await store.list()).length === 0) {

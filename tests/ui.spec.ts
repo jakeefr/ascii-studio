@@ -562,7 +562,7 @@ test("Flow exposes Color, Blur and Shape nodes and exports a connected shape gen
   expect(styled.nodes.find((n: any) => n.id === activeStyle)?.type).toBe(
     "style",
   );
-  await page.screenshot({ path: "test-results/form-studio-flow-shape.png" });
+  await page.screenshot({ path: "test-results/ascii-studio-flow-shape.png" });
   const latest = await (
     await page.request.get("/api/projects/" + project.id)
   ).json();
@@ -1019,7 +1019,7 @@ test("Studio and Flow preserve the source, edit a real image and export", async 
   await page.reload();
   await expect(page.getByTestId("studio-preview")).toBeVisible();
   await expect(page.getByTestId("selected-style")).toHaveText("Cyanotype");
-  await page.screenshot({ path: "test-results/form-studio-desktop.png" });
+  await page.screenshot({ path: "test-results/ascii-studio-desktop.png" });
   await page.getByRole("button", { name: "Text overlay", exact: true }).click();
   const words = page.getByLabel("Text content");
   await words.fill("Manual first");
@@ -1095,7 +1095,7 @@ test("Studio and Flow preserve the source, edit a real image and export", async 
   expect(errors).toEqual([]);
   await page.getByRole("button", { name: "Close dialog" }).click();
   await page.setViewportSize({ width: 760, height: 900 });
-  await page.screenshot({ path: "test-results/form-studio-narrow.png" });
+  await page.screenshot({ path: "test-results/ascii-studio-narrow.png" });
 });
 
 test("Compare, filtering and phone drawers work without saving edits", async ({
@@ -1180,4 +1180,116 @@ test("Motion paths and editable manual regions survive a reload", async ({
   await expect(box).toHaveAttribute("x", moved!);
   await box.press("Delete");
   await expect(box).toHaveCount(0);
+});
+
+test("accessibility settings persist, respect keyboard focus and work on mobile", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const access = page.getByRole("button", { name: "Accessibility settings" });
+  await expect(
+    page.getByRole("link", { name: /Made by @jxkedevs/ }),
+  ).toHaveAttribute("href", "https://twitter.com/jxkedevs");
+  await access.click();
+  const modal = page.getByRole("dialog", { name: "Accessibility" });
+  for (const name of [
+    /High contrast/,
+    /Larger text/,
+    /Reduce motion/,
+    /Disable single-key/,
+  ]) {
+    await modal.getByRole("checkbox", { name }).check();
+  }
+  await page.keyboard.press("Escape");
+  await expect(access).toBeFocused();
+  await page.reload();
+  const studio = page.getByRole("tab", { name: "Studio", exact: true });
+  await studio.focus();
+  await page.keyboard.press("?");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await studio.press("ArrowRight");
+  await expect(
+    page.getByRole("tab", { name: "Flow", exact: true }),
+  ).toBeFocused();
+  await expect(page.getByTestId("flow-canvas")).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await access.click();
+  await expect(modal.locator("input:checked")).toHaveCount(4);
+  await expect(modal.getByRole("link", { name: /jxkedevs/ })).toBeVisible();
+  expect(
+    await page
+      .locator(".app-header")
+      .evaluate((el) => el.scrollWidth - el.clientWidth),
+  ).toBeLessThanOrEqual(1);
+});
+
+test("disconnected artwork stays centered on the minimap and can be restored and undone", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await expect(
+    page.getByRole("tab", { name: "Studio", exact: true }),
+  ).toBeVisible();
+  const assets = await (await page.request.get("/api/assets")).json();
+  const asset = assets.find(
+    (a: any) => a.kind === "image" && a.role === "source",
+  );
+  const project = await (
+    await page.request.post("/api/projects", {
+      data: { assetId: asset.id, name: "Disconnected study" },
+    })
+  ).json();
+  const url = "/api/projects/" + project.id;
+  const removed = await page.request.post(url + "/commands", {
+    data: {
+      revision: project.revision,
+      commands: [
+        { type: "remove-node", nodeId: "style" },
+        { type: "remove-node", nodeId: "source" },
+      ],
+    },
+  });
+  expect(removed.ok()).toBe(true);
+  const blank = await removed.json();
+  await page.goto("/?project=" + project.id);
+  await expect(
+    page.getByText("Last connected preview", { exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Library", exact: true }).click();
+  const card = page.locator(".library-card").filter({ hasText: project.name });
+  await expect(card).toContainText("Last connected preview");
+  expect(
+    await card
+      .locator("img")
+      .evaluate((img) => (img as HTMLImageElement).naturalWidth),
+  ).toBeGreaterThan(0);
+  await page.keyboard.press("Escape");
+  await page.getByRole("tab", { name: "Flow", exact: true }).click();
+  await page.getByRole("button", { name: "Fit content" }).click();
+  await expect(page.locator(".react-flow__node")).toHaveCount(1);
+  await expect
+    .poll(async () => {
+      const box = await page.locator(".react-flow__minimap").boundingBox();
+      const marker = await page
+        .locator(".react-flow__minimap-node")
+        .boundingBox();
+      if (!box || !marker) return Infinity;
+      return Math.max(
+        Math.abs(box.x + box.width / 2 - marker.x - marker.width / 2),
+        Math.abs(box.y + box.height / 2 - marker.y - marker.height / 2),
+      );
+    })
+    .toBeLessThan(2);
+  expect((await (await page.request.get(url)).json()).revision).toBe(
+    blank.revision,
+  );
+  await page
+    .getByRole("button", { name: "Restore last connected version" })
+    .click();
+  await expect(page.locator(".react-flow__node")).toHaveCount(3);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(page.locator(".react-flow__node")).toHaveCount(1);
+  await expect(
+    page.getByText("Last connected preview", { exact: true }),
+  ).toBeVisible();
 });

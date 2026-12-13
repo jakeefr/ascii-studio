@@ -8,6 +8,7 @@ import {
 } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { spawn, type ChildProcess } from "node:child_process";
+import { pipeline } from "node:stream/promises";
 import { ImageData } from "@napi-rs/canvas";
 import {
   exportSchema,
@@ -20,11 +21,12 @@ import {
 import { renderProject, type AssetResolver } from "../engine/render.js";
 import { exportGlyphs } from "../engine/glyphs.js";
 import { canvas } from "../engine/utils.js";
+import type { RenderPool } from "./render-pool.js";
 import type { StudioStore } from "./store.js";
 import { assetResolver } from "./resolver.js";
 import { outputSettings } from "../shared/output.js";
 import { connectedNodes } from "../shared/source.js";
-import {loadLocalFonts} from '../engine/fonts.js';
+import { loadLocalFonts } from "../engine/fonts.js";
 import { attachPngRecipe } from "./png-recipe.js";
 import { encodeRecipe } from "../shared/project.js";
 import {
@@ -55,7 +57,10 @@ export class ExportQueue {
   private tail: Promise<void> = Promise.resolve();
   constructor(
     private store: StudioStore,
-    private io: { publish?: (from: string, to: string) => Promise<void> } = {},
+    private io: {
+      renderer?: Pick<RenderPool, "render">;
+      publish?: (from: string, to: string) => Promise<void>;
+    } = {},
   ) {}
   async start(project: Project, raw: unknown): Promise<Job> {
     const options = exportSchema.parse(raw),
@@ -160,7 +165,7 @@ export class ExportQueue {
         );
       const ext =
         o.format === "project"
-          ? "form.json"
+          ? "ascii.json"
           : o.format === "jpeg"
             ? "jpg"
             : o.format;
@@ -168,7 +173,29 @@ export class ExportQueue {
       const working = join(temp, "render." + ext);
       let resultWidth = width,
         resultHeight = height;
-      if (o.format === "project") {
+      const renderPng = async (time: number) => {
+        const options = { width, height, time, targetNode: o.targetNode };
+        if (this.io.renderer && width * height <= 16_000_000)
+          return (await this.io.renderer.render(p, options)).png;
+        const frame = await renderProject(
+          p,
+          assetResolver(this.store),
+          options,
+        );
+        return frame.canvas.toBuffer("image/png");
+      };
+      const savePng = async (png: Buffer) => {
+        check();
+        await writeFile(
+          working,
+          o.includeRecipe === false
+            ? png
+            : attachPngRecipe(png, encodeRecipe(p)),
+        );
+      };
+      if (o.format === "png" && !o.layoutId) {
+        await savePng(await renderPng(o.time));
+      } else if (o.format === "project") {
         await writeFile(working, JSON.stringify(await this.store.portable(p)));
       } else if (["mp4", "gif"].includes(o.format)) {
         if (
@@ -219,6 +246,17 @@ export class ExportQueue {
           throw new Error(
             "This export exceeds the local frame budget. Reduce resolution or duration.",
           );
+        // Any effect may use the clock, even with global animation off.
+        const staticFrame =
+          !primary &&
+          !p.animation.enabled &&
+          !connectedNodes(p, o.targetNode || p.outputId).some(
+            (n) =>
+              n.enabled &&
+              (n.type === "effect" ||
+                n.processing?.depth?.enabled ||
+                n.processing?.motion?.enabled),
+          );
         const streams = new Map<string, ReturnType<typeof frameStream>>();
         for (const a of sources)
           if (a.kind === "video")
@@ -252,45 +290,94 @@ export class ExportQueue {
           if (!s.current) throw new Error("Video decoder returned no frames");
           return s.current;
         };
-        const manifest: string[] = [];
-        for (let i = 0; i < times.length; i++) {
-          check();
-          const out = await renderProject(p, resolver, {
-            width,
-            height,
-            time: times[i],
-            targetNode: o.targetNode,
-          });
-          const file = `frame-${String(i).padStart(6, "0")}.png`;
-          await writeFile(join(temp, file), out.canvas.toBuffer("image/png"));
-          const d =
-            i < times.length - 1
-              ? times[i + 1] - times[i]
-              : Math.max(0.001, duration - times[i]);
-          manifest.push(
-            `file '${file}'`,
-            "option framerate 1000000",
-            `duration ${d.toFixed(9)}`,
-          );
+        const report = async (i: number) => {
           job.progress = Math.round(((i + 1) / times.length) * 88);
           if (i % 10 === 0) await this.persist(job);
+        };
+        async function* frames() {
+          try {
+            for (const [i, time] of times.entries()) {
+              check();
+              const out = await renderProject(p, resolver, {
+                width,
+                height,
+                time,
+                targetNode: o.targetNode,
+              });
+              check();
+              yield out.canvas;
+              await report(i);
+            }
+          } finally {
+            for (const stream of streams.values())
+              await stream.return(undefined);
+          }
         }
-        for (const stream of streams.values()) await stream.return(undefined);
-        for (const child of control.children) child.kill();
-        control.children.clear();
-        await writeFile(join(temp, "frames.txt"), manifest.join("\n") + "\n");
+        async function* rgba() {
+          for await (const frame of frames()) {
+            const pixels = frame
+              .getContext("2d")
+              .getImageData(0, 0, width, height).data;
+            yield Buffer.from(
+              pixels.buffer,
+              pixels.byteOffset,
+              pixels.byteLength,
+            );
+          }
+        }
+        const args = ["-v", "error", "-y"];
+        let input: AsyncIterable<Buffer> | undefined;
+        if (staticFrame) {
+          await writeFile(join(temp, "still.png"), await renderPng(0));
+          args.push("-framerate", String(fps), "-i", join(temp, "still.png"));
+        } else if (times.every((t, i) => Math.abs(t - i / fps) < 0.000001)) {
+          // Pipe regular frames with backpressure, bypassing PNG and temp files.
+          args.push(
+            "-f",
+            "rawvideo",
+            "-pixel_format",
+            "rgba",
+            "-video_size",
+            width + "x" + height,
+            "-framerate",
+            String(fps),
+            "-i",
+            "pipe:0",
+          );
+          input = rgba();
+        } else {
+          // Preserve irregular source timestamps using the concat demuxer.
+          const manifest: string[] = [];
+          let i = 0;
+          for await (const frame of frames()) {
+            const file = "frame-" + String(i).padStart(6, "0") + ".png";
+            await writeFile(join(temp, file), frame.toBuffer("image/png"));
+            const d =
+              i < times.length - 1
+                ? times[i + 1] - times[i]
+                : Math.max(0.001, duration - times[i]);
+            manifest.push(
+              "file '" + file + "'",
+              "option framerate 1000000",
+              "duration " + d.toFixed(9),
+            );
+            i++;
+          }
+          await writeFile(join(temp, "frames.txt"), manifest.join("\n") + "\n");
+          args.push(
+            "-f",
+            "concat",
+            "-safe",
+            "0",
+            "-i",
+            join(temp, "frames.txt"),
+          );
+        }
         check();
-        let args = [
-          "-v",
-          "error",
-          "-y",
-          "-f",
-          "concat",
-          "-safe",
-          "0",
-          "-i",
-          join(temp, "frames.txt"),
-        ];
+        const repeat =
+          staticFrame && times.length > 1
+            ? "loop=loop=" + (times.length - 1) + ":size=1:start=0,"
+            : "";
         if (o.format === "mp4") {
           if (primary?.hasAudio && !o.mute) args.push("-i", primary.path);
           args.push("-map", "0:v:0");
@@ -300,7 +387,7 @@ export class ExportQueue {
           const finalFrameDuration = Math.max(0.001, duration - times.at(-1)!);
           args.push(
             "-vf",
-            "pad=ceil(iw/2)*2:ceil(ih/2)*2:color=black",
+            repeat + "pad=ceil(iw/2)*2:ceil(ih/2)*2:color=black",
             "-c:v",
             "libx264",
             "-preset",
@@ -330,12 +417,13 @@ export class ExportQueue {
         } else
           args.push(
             "-filter_complex",
-            "split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer",
+            repeat +
+              "split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer",
             "-loop",
             "0",
             working,
           );
-        await runEncoder(args, control.children, check);
+        await runEncoder(args, control.children, check, input);
         check();
       } else {
         const out = await renderProject(p, assetResolver(this.store), {
@@ -350,13 +438,7 @@ export class ExportQueue {
         resultHeight = out.canvas.height;
         check();
         if (o.format === "png") {
-          const png = out.canvas.toBuffer("image/png");
-          await writeFile(
-            working,
-            o.includeRecipe === false
-              ? png
-              : attachPngRecipe(png, encodeRecipe(p)),
-          );
+          await savePng(out.canvas.toBuffer("image/png"));
         } else if (o.format === "jpeg") {
           const matte = canvas(resultWidth, resultHeight),
             x = matte.getContext("2d");
@@ -458,26 +540,23 @@ async function* frameStream(
   child.on("error", (e) => {
     spawnError = e;
   });
-  const exit = new Promise<number | null>((r) => child.on("exit", r));
-  let buffer = Buffer.alloc(0);
+  const exit = new Promise<number | null>((r) => child.on("close", r));
   const frameBytes = w * h * 4;
+  // Pipe chunks can split a frame anywhere. Copy every byte exactly once.
+  const pixels = new Uint8ClampedArray(frameBytes);
+  let filled = 0;
   try {
     for await (const chunk of child.stdout!) {
-      buffer = Buffer.concat([buffer, Buffer.from(chunk)]);
-      while (buffer.length >= frameBytes) {
+      let offset = 0;
+      while (offset < chunk.length) {
+        const count = Math.min(chunk.length - offset, frameBytes - filled);
+        pixels.set(chunk.subarray(offset, offset + count), filled);
+        offset += count;
+        filled += count;
+        if (filled !== frameBytes) continue;
         const frame = canvas(w, h);
-        frame
-          .getContext("2d")
-          .putImageData(
-            new ImageData(
-              new Uint8ClampedArray(buffer.subarray(0, frameBytes)),
-              w,
-              h,
-            ),
-            0,
-            0,
-          );
-        buffer = buffer.subarray(frameBytes);
+        frame.getContext("2d").putImageData(new ImageData(pixels, w, h), 0, 0);
+        filled = 0;
         yield frame;
       }
     }
@@ -493,24 +572,30 @@ function runEncoder(
   args: string[],
   children: Set<ChildProcess>,
   check: () => void,
+  input?: AsyncIterable<Buffer>,
 ) {
-  return new Promise<void>((resolve, reject) => {
-    check();
-    const child = spawn(process.env.FORM_FFMPEG || "ffmpeg", args, {
-      windowsHide: true,
-      stdio: ["ignore", "ignore", "pipe"],
-    });
-    children.add(child);
-    let error = "";
-    child.stderr!.on(
-      "data",
-      (d) => (error = (error + d.toString()).slice(-4000)),
-    );
+  check();
+  const child = spawn(process.env.FORM_FFMPEG || "ffmpeg", args, {
+    windowsHide: true,
+    stdio: [input ? "pipe" : "ignore", "ignore", "pipe"],
+  });
+  children.add(child);
+  let error = "";
+  child.stderr!.on(
+    "data",
+    (d) => (error = (error + d.toString()).slice(-4000)),
+  );
+  const finished = new Promise<void>((resolve, reject) => {
     child.on("error", reject);
-    child.on("exit", (code) => {
+    child.on("close", (code) => {
       children.delete(child);
       if (code === 0) resolve();
       else reject(new Error("Encoding failed: " + error));
     });
   });
+  return input
+    ? Promise.all([finished, pipeline(input, child.stdin!)]).then(
+        () => undefined,
+      )
+    : finished;
 }

@@ -1,8 +1,10 @@
-# Form Studio
+# ASCII Studio
+
+Made by [@jxkedevs](https://twitter.com/jxkedevs)
 
 Turn photos and video into ASCII, halftone prints, pixel art, and layered effects in a local browser editor. Start with a live preview in **Studio**, open the same project in **Flow** to connect and blend effects, or frame it in **Visualize** for export.
 
-![Form Studio displaying the Alpine dusk sample as colored ASCII, with live style thumbnails and editing controls](docs/studio.png)
+![ASCII Studio displaying the Alpine dusk sample as colored ASCII, with live style thumbnails and editing controls](docs/studio.png)
 
 ## Run locally
 
@@ -16,7 +18,7 @@ npm run build
 npm start
 ```
 
-Open [Form Studio on localhost](http://127.0.0.1:4317). Stop the server with Ctrl+C. On Windows, after the first build you can double-click **Start Form Studio.vbs** to launch a background server and open the editor. Closing that tab leaves the background server running.
+Open [ASCII Studio on localhost](http://127.0.0.1:4317). Stop the server with Ctrl+C. On Windows, after the first build you can double-click **Start ASCII Studio.vbs** to launch a background server and open the editor. Closing that tab leaves the background server running.
 
 The first launch generates **Alpine dusk** and two other sample images on your computer. No account, API key, model download, or chat client is required for the realtime editor.
 
@@ -25,7 +27,11 @@ The first launch generates **Alpine dusk** and two other sample images on your c
 1. Drop a file on the canvas, paste an image, or choose **Upload**. Each import starts a new project. **Library** reopens earlier projects and sources.
 2. Hover over a style to preview it. Click to apply it. Use the category filter, search, or star a favorite. Save a reusable look under **Recipes**.
 3. Adjust the controls on the right. Drag the **Compare** divider to reveal the original. On small screens, the buttons at the bottom corners open the styles and properties drawers.
-4. Choose **Export** for artwork or **Visualize** for a framed composition. Choose **Project** for an editable `.form.json` package.
+4. Choose **Export** for artwork or **Visualize** for a framed composition. Choose **Project** for an editable `.ascii.json` package. Older `.form.json` files and embedded recipes still open.
+
+If an output becomes disconnected, the library and the canvas show a labeled preview of the most recent connected version in undo history, when available. **Restore last connected version** brings it back as an undoable edit.
+
+The **Accessibility settings** button in the header offers higher contrast, larger text, reduced motion, and a switch for single-key shortcuts. Settings stay in this browser. Use Tab to reach the workspace switcher and the arrow keys to change views.
 
 | Shortcut | Action |
 | --- | --- |
@@ -37,9 +43,17 @@ The first launch generates **Alpine dusk** and two other sample images on your c
 | Ctrl or ⌘ + Shift + Z | Redo |
 | `?` | Show shortcuts |
 
+## Rendering and performance
+
+A stopped preview up to 1536 pixels per side and 1.6 megapixels uses the native canvas size. When the project, frame, target and dimensions match, PNG export reuses the rendered pixels. Changing the look, scale or time creates a separate render. The in-memory cache holds up to 48 MB and clears when the server stops.
+
+Static loops render once. For moving footage with a regular frame rate, the studio streams raw frames to FFmpeg. Irregular timestamps use a frame manifest to preserve the source timing.
+
+After building, run `npm run benchmark` for new and repeated renders of the demo. Add `-- --video` to include still and animated MP4 exports. This uses a temporary library and compares the preview and exported PNG bytes with recipe metadata off. Timings cover the local server and exclude browser download time.
+
 ## Files and privacy
 
-The server listens on loopback. Form Studio saves projects, undo history, imported media, fonts, recipes, local model files, and its service token in `.local-data/`. Finished exports go to `outputs/`. The browser remembers the last project and guide preference. These files and preferences are local to your installation.
+The server listens on loopback. ASCII Studio saves projects, undo history, imported media, fonts, recipes, local model files, and its service token in `.local-data/`. Finished exports go to `outputs/`. The browser remembers the last project, accessibility settings, and guide preference. These files and preferences are local to your installation.
 
 - Back up both directories if you want to keep your work. A new clone starts with a separate library.
 - **Review portable projects before sharing.** They can include original media, reference images, and uploaded fonts. PNG export can embed an editable recipe. Disable **Embed editable look recipe** when you only want the rendered image.
@@ -61,7 +75,7 @@ MP4 uses the connected primary video's timing and audio unless muted. Secondary 
 
 **Local generation and depth** require Python with `venv`, a compatible NVIDIA CUDA environment, and several GB of free space for packages and model downloads. In **Generative**, choose **Prepare local model**. Setup uses the pinned [Python dependencies](scripts/requirements-local-ai.txt). Gallery examples show sample subjects. Generation uses your project's source. The 2K and 4K settings resize the native result.
 
-**MCP integration** lets a compatible client import media and edit the same projects. After building, run `npm run setup` only if you want to register the tools. It writes a local `.mcp.json`, updates the user's Codex configuration and, on Windows with APPDATA, Claude Desktop configuration, and installs the [Form Studio skill](skills/form-studio/SKILL.md). Changed files are backed up beside the originals. Restart the client after setup. Rerun setup after moving the repository.
+**MCP integration** lets a compatible client import media and edit the same projects. After building, run `npm run setup` only if you want to register the tools. It writes a local `.mcp.json`, updates the user's Codex configuration and, on Windows with APPDATA, Claude Desktop configuration, and installs the [ASCII Studio skill](skills/ascii-studio/SKILL.md). Changed files are backed up beside the originals. Restart the client after setup. Rerun setup after moving the repository.
 
 For manual registration, use `node` with the absolute path to `dist/mcp/index.js` and set `FORM_ROOT` to the repository root. Only grant access to trusted clients. The tools can read local files you specify.
 

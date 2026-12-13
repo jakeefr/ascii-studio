@@ -12,4 +12,4 @@ The starter images are drawn by [the local sample generator](src/server/demo.ts)
 
 The optional generation backend uses Black Forest Labs FLUX.2 Klein 4B. Depth estimation uses Depth Anything V2 Small. Model weights are downloaded separately during setup. Consult the model cards and licenses included with those downloads. The [runtime requirements](scripts/requirements-local-ai.txt) list the Python dependencies.
 
-The original workflow research used REA and rea-video. Neither is required to run Form Studio.
+The original workflow research used REA and rea-video. Neither is required to run ASCII Studio.

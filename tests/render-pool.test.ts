@@ -35,7 +35,20 @@ it("renders the same saved source off the request thread and closes its workers"
     expect(result.threadId).toBeGreaterThan(0);
     expect((await loadImage(result.png)).width).toBe(80);
     const again = await pool.render(p, { width: 80, height: 60 });
-    expect(again.png).toEqual(result.png);
+    expect(again).toBe(result);
+    const size = { width: 600, height: 450 };
+    const full = await pool.render(p, { ...size, time: 0, original: false });
+    expect(await pool.render(p, size)).toBe(full);
+    expect(await pool.render(p, { ...size, time: 1 })).not.toBe(full);
+    expect(await pool.render(p, { ...size, targetNode: p.outputId })).not.toBe(
+      full,
+    );
+    expect(await pool.render(p, { ...size, original: true })).not.toBe(full);
+    const hover = structuredClone(p);
+    hover.nodes[1].mode = "duotone";
+    hover.nodes[1].params = {};
+    expect(await pool.render(hover, size)).not.toBe(full);
+    expect(await pool.render(p, size)).toBe(full);
   } finally {
     await pool.close();
   }

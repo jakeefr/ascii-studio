@@ -7,12 +7,14 @@ test-results/
 playwright-report/
 .superpowers/
 *.before-form-studio-*
+*.before-ascii-studio-*
 *.log
 .env
 .env.*
 !.env.example
 .mcp.json
 *.form.json
+*.ascii.json
 *.pem
 *.key
 *.pfx

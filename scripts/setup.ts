@@ -11,7 +11,7 @@ async function backupWrite(path: string, text: string) {
   if (existsSync(path)) {
     const current = await readFile(path, "utf8");
     if (current === text) return;
-    await copyFile(path, path + ".before-form-studio-" + Date.now());
+    await copyFile(path, path + ".before-ascii-studio-" + Date.now());
   }
   await writeFile(path, text);
 }
@@ -30,15 +30,15 @@ await backupWrite(
 );
 const codex = join(homedir(), ".codex", "config.toml");
 let config = existsSync(codex) ? await readFile(codex, "utf8") : "";
-if (/\[mcp_servers\.form-studio\]/.test(config)) {
+if (/\[mcp_servers\.(?:ascii|form)-studio\]/.test(config)) {
   config = config.replace(
-    /\[mcp_servers\.form-studio(?:\.env)?\][\s\S]*?(?=\n\[|$)/g,
+    /\[mcp_servers\.(?:ascii|form)-studio(?:\.env)?\][\s\S]*?(?=\n\[|$)/g,
     "",
   );
 }
 config =
   config.trimEnd() +
-  `\n\n[mcp_servers.form-studio]\ncommand = ${JSON.stringify(process.execPath)}\nargs = [${JSON.stringify(entry)}]\ntool_timeout_sec = 120\n\n[mcp_servers.form-studio.env]\nFORM_ROOT = ${JSON.stringify(root)}\n`;
+  `\n\n[mcp_servers.ascii-studio]\ncommand = ${JSON.stringify(process.execPath)}\nargs = [${JSON.stringify(entry)}]\ntool_timeout_sec = 120\n\n[mcp_servers.ascii-studio.env]\nFORM_ROOT = ${JSON.stringify(root)}\n`;
 await backupWrite(codex, config);
 if (process.env.APPDATA) {
   const path = join(
@@ -49,18 +49,18 @@ if (process.env.APPDATA) {
   const settings = existsSync(path)
     ? JSON.parse(await readFile(path, "utf8"))
     : {};
-  settings.mcpServers = { ...settings.mcpServers, "form-studio": host };
+  settings.mcpServers = mergeMcpConfig(settings, host).mcpServers;
   await backupWrite(path, JSON.stringify(settings, null, 2) + "\n");
 }
 const skill = await readFile(
-  join(root, "skills", "form-studio", "SKILL.md"),
+  join(root, "skills", "ascii-studio", "SKILL.md"),
   "utf8",
 );
 for (const parent of [".agents", ".codex", ".claude"])
   await backupWrite(
-    join(homedir(), parent, "skills", "form-studio", "SKILL.md"),
+    join(homedir(), parent, "skills", "ascii-studio", "SKILL.md"),
     skill,
   );
 console.log(
-  "Form Studio registered for Codex and Claude desktop. Existing configuration was preserved with backups. New chats/reloaded tool catalogs can discover it.",
+  "ASCII Studio registered for Codex and Claude desktop. Existing configuration was preserved with backups. New chats/reloaded tool catalogs can discover it.",
 );

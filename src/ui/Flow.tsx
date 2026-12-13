@@ -28,6 +28,8 @@ import { GRAPH_NODE_TYPES } from "../shared/model.js";
 import type { StudioState } from "./state.js";
 import { FlowNodeControls } from "./FlowNodeControls.js";
 import { outputSettings } from "../shared/output.js";
+import { hasPreviewInput } from "../shared/source.js";
+import { DisconnectedPreview, PreviewImage } from "./PreviewImage.js";
 import "@xyflow/react/dist/style.css";
 type Data = Record<string, unknown> & {
   node: GraphNode;
@@ -99,32 +101,28 @@ function StudioNode({ data, selected }: NodeProps<Node<Data>>) {
         </span>
         <span className="node-state" />
       </header>
-      {(n.type === "source" ||
-        n.type === "style" ||
-        n.type === "output" ||
-        n.type === "blend" ||
-        n.type === "effect" ||
-        n.type === "text" ||
-        n.type === "color" ||
-        n.type === "blur" ||
-        n.type === "shape") && (
-        <div className="node-preview">
-          <img
+      <div className="node-preview">
+        {hasPreviewInput(p, n.id) ? (
+          <PreviewImage
             alt={data.name}
             src={
               n.type === "source" && n.assetId
                 ? `/api/assets/${n.assetId}/thumbnail`
                 : `/api/projects/${p.id}/preview?width=240&node=${n.id}&v=${p.revision}`
             }
-            onError={(e) => {
-              e.currentTarget.style.opacity = ".15";
-            }}
-            onLoad={(e) => {
-              e.currentTarget.style.opacity = "1";
-            }}
           />
-        </div>
-      )}
+        ) : n.id === p.outputId ? (
+          <DisconnectedPreview
+            key={p.id + ":" + p.revision}
+            project={p}
+            studio={data.studio}
+          />
+        ) : (
+          <span className="preview-fallback">
+            {n.type === "blend" ? "Connect both inputs" : "Connect an input"}
+          </span>
+        )}
+      </div>
       <div className="node-details">
         {n.type === "style" ? (
           <select
@@ -186,6 +184,7 @@ export function Flow({
   onAdd: (type: GraphNode["type"]) => void;
 }) {
   const p = s.project!;
+  const duration = s.reduceMotion ? 0 : 160;
   const [instance, setInstance] = useState<ReactFlowInstance<Node<Data>>>();
   const mapped = useMemo(
     () =>
@@ -193,6 +192,8 @@ export function Flow({
         id: n.id,
         type: "studio",
         position: n.position,
+        ariaLabel: n.type + " node, " + n.id,
+        deletable: n.id !== p.outputId,
         selected: n.id === selectedId,
         data: {
           node: n,
@@ -228,7 +229,7 @@ export function Flow({
   const [nodes, setNodes] = useState<Node<Data>[]>(mapped);
   useEffect(() => setNodes(mapped), [mapped]);
   useEffect(() => {
-    if (instance) void instance.fitView({ padding: 0.2, duration: 150 });
+    if (instance) void instance.fitView({ padding: 0.2, duration });
   }, [p.nodes.length, instance]);
   return (
     <div className="flow-stage" data-testid="flow-canvas">
@@ -276,10 +277,20 @@ export function Flow({
         deleteKeyCode={["Backspace", "Delete"]}
       >
         <Background color="#363d39" gap={24} size={1} />
-        <Controls showInteractive={false} />
-        <MiniMap pannable zoomable nodeColor="#2b3831" maskColor="#080808bb" />
+        <Controls
+          showInteractive={false}
+          fitViewOptions={{ padding: 0.2, duration }}
+        />
+        <MiniMap
+          style={{ width: 144, height: 96 }}
+          ariaLabel="Flow overview"
+          pannable
+          zoomable
+          nodeColor={(node) => (node.selected ? "#ccfa78" : "#82ac92")}
+          maskColor="#080808b8"
+        />
       </ReactFlow>
-      <div className="flow-hint">One source. A different way through.</div>
+      <div className="flow-hint">Connect nodes from left to right</div>
       <div className="flow-toolbar">
         <select
           aria-label="Add node"
@@ -296,13 +307,12 @@ export function Flow({
           ))}
         </select>
         <span className="toolbar-rule" />
-        <button
-          onClick={() => instance?.fitView({ padding: 0.2, duration: 200 })}
-        >
+        <button onClick={() => instance?.fitView({ padding: 0.2, duration })}>
           Fit content
         </button>
         <span className="graph-count">
-          {p.nodes.length} nodes · {p.edges.length} connections
+          {p.nodes.length} {p.nodes.length === 1 ? "node" : "nodes"} ·{" "}
+          {p.edges.length} {p.edges.length === 1 ? "connection" : "connections"}
         </span>
       </div>
     </div>

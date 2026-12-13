@@ -7,7 +7,7 @@ const root = resolve(import.meta.dirname, ".."),
   entry = existsSync(join(root, "dist/mcp/index.js"))
     ? join(root, "dist/mcp/index.js")
     : join(root, "src/mcp/index.ts");
-const client = new Client({ name: "form-studio-local-helper", version: "1" });
+const client = new Client({ name: "ascii-studio-local-helper", version: "1" });
 const transport = new StdioClientTransport({
   command: process.execPath,
   args: entry.endsWith(".ts") ? ["--import", "tsx", entry] : [entry],
@@ -18,7 +18,7 @@ try {
   await client.connect(transport);
   const tool = process.argv[2];
   if (!tool)
-    throw new Error("Supply a Form Studio tool name and JSON arguments");
+    throw new Error("Supply an ASCII Studio tool name and JSON arguments");
   const r: any = await client.callTool({
     name: tool,
     arguments: JSON.parse(process.argv[3] || "{}"),

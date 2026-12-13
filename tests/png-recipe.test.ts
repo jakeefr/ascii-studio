@@ -34,7 +34,7 @@ it("rejects corrupted or oversized recipe chunks", () => {
   const png = createCanvas(2, 2).toBuffer("image/png"),
     out = attachPngRecipe(png, encodeRecipe(createProject()));
   const broken = Buffer.from(out),
-    at = broken.indexOf(Buffer.from("form:v1:"));
+    at = broken.indexOf(Buffer.from("ascii:v1:"));
   broken[at + 10] ^= 1;
   expect(() => readPngRecipe(broken)).toThrow(
     /recipe.*checksum|checksum.*recipe/i,
@@ -71,4 +71,15 @@ it("exports real PNG recipe metadata and identifies imported PNGs as flattened r
   expect(imported.embeddedRecipe).toBe(code);
   expect(imported.renderedSource).toBe(true);
   expect(imported.sha256).not.toBe(source.sha256);
+});
+
+it("reads recipes from the previous studio format", () => {
+  const code = encodeRecipe(createProject());
+  const data = JSON.parse(
+    Buffer.from(code.slice("ascii:v1:".length), "base64url").toString(),
+  );
+  data.schema = "form-studio/recipe-v1";
+  const legacy =
+    "form:v1:" + Buffer.from(JSON.stringify(data)).toString("base64url");
+  expect(decodeRecipe(legacy)).toEqual(decodeRecipe(code));
 });

@@ -22,7 +22,12 @@ import { TextCanvasEditor } from "./TextCanvasEditor.js";
 import { CropCanvasEditor } from "./CropCanvasEditor.js";
 import { GeometryHandles } from "./GeometryHandles.js";
 import { outputSettings } from "../shared/output.js";
-import { sourceForNode, connectedNodes } from "../shared/source.js";
+import { DisconnectedPreview, PreviewImage } from "./PreviewImage.js";
+import {
+  sourceForNode,
+  connectedNodes,
+  hasPreviewInput,
+} from "../shared/source.js";
 export function CanvasStage({
   s,
   selected,
@@ -81,9 +86,26 @@ export function CanvasStage({
   useEffect(() => {
     setPlaying(false);
   }, [p.id]);
+  const connected = hasPreviewInput(p);
   const hover = compare ? undefined : s.hoverStyle;
-  const previewURL = `/api/projects/${p.id}/preview?width=${playing ? 720 : 1080}&time=${time}&v=${p.revision}`;
+  // A settled, moderately sized canvas doubles as the exact 1x export.
+  const native = outputSettings(p);
+  const fullSize =
+    !hover &&
+    native.width <= 1536 &&
+    native.height <= 1536 &&
+    native.width * native.height <= 1_600_000;
+  const previewWidth = playing ? 720 : fullSize ? native.width : 1080;
+  const previewURL = `/api/projects/${p.id}/preview?width=${previewWidth}&time=${time}&v=${p.revision}`;
   useEffect(() => {
+    if (!connected) {
+      setImage("");
+      setError("");
+      setLoading(false);
+      setPlaying(false);
+      busy.current = false;
+      return;
+    }
     const controller = new AbortController();
     let objectURL = "";
     busy.current = true;
@@ -123,7 +145,7 @@ export function CanvasStage({
       controller.abort();
       if (objectURL) URL.revokeObjectURL(objectURL);
     };
-  }, [previewURL, hover?.mode, hover?.variant]);
+  }, [connected, previewURL, hover?.mode, hover?.variant]);
   useEffect(() => {
     if (!playing) {
       video.current?.pause();
@@ -149,7 +171,6 @@ export function CanvasStage({
     }, 80);
     return () => clearInterval(timer);
   }, [playing, isVideo, duration]);
-  const native = outputSettings(p);
   const ratio = native.width / native.height,
     fit = Math.max(
       1,
@@ -176,7 +197,11 @@ export function CanvasStage({
             : p.composition.charAt(0).toUpperCase() + p.composition.slice(1)}
         </span>
         <span>
-          {compare ? "Before / After" : style?.name || "Original"}{" "}
+          {!connected
+            ? "Disconnected"
+            : compare
+              ? "Before / After"
+              : style?.name || "Original"}{" "}
           <span className="meta-dot">·</span> {native.width} × {native.height}
         </span>
       </div>
@@ -185,7 +210,15 @@ export function CanvasStage({
           className={"artwork " + (error ? "render-error" : "")}
           style={{ width: fit, height: h, transform: `scale(${zoom})` }}
         >
-          {image && !error && (
+          {!connected && (
+            <DisconnectedPreview
+              key={p.id + ":" + p.revision}
+              project={p}
+              studio={s}
+              large
+            />
+          )}
+          {connected && image && !error && (
             <img
               data-testid="studio-preview"
               src={image}
@@ -193,10 +226,10 @@ export function CanvasStage({
               draggable={false}
             />
           )}
-          {error && (
+          {connected && error && (
             <div className="canvas-empty">
               <ImagePlus size={28} />
-              <h3>The output needs a connection.</h3>
+              <h3>Couldn’t render the preview.</h3>
               <p>{error}</p>
               <button
                 className="upload-action"
@@ -207,15 +240,15 @@ export function CanvasStage({
               </button>
             </div>
           )}
-          {!image && !error && (
+          {connected && !image && !error && (
             <div className="canvas-empty">
               <Loader2 size={24} className="spin" />
               <span>Preparing your artwork…</span>
             </div>
           )}
-          {compare && image && !error && (
+          {connected && compare && image && !error && (
             <div className="comparison">
-              <img
+              <PreviewImage
                 alt="Original source"
                 draggable={false}
                 src={previewURL + "&original=true"}
@@ -236,14 +269,14 @@ export function CanvasStage({
               />
             </div>
           )}
-          {!compare && s.propertyGroup !== "frame" && (
+          {connected && !compare && s.propertyGroup !== "frame" && (
             <TextCanvasEditor s={s} node={selected} guides={guides} />
           )}
-          {!compare && <CropCanvasEditor s={s} />}
-          {!compare && (
+          {connected && !compare && <CropCanvasEditor s={s} />}
+          {connected && !compare && (
             <GeometryHandles s={s} node={selected} guides={guides} />
           )}
-          {!compare && (
+          {connected && !compare && (
             <CanvasEditor
               s={s}
               guides={guides}
@@ -340,19 +373,28 @@ export function CanvasStage({
           <FolderOpen size={15} />
           Library
         </button>
-        <button title="Visualize" onClick={onVisualize}>
+        <button disabled={!connected} title="Visualize" onClick={onVisualize}>
           <LayoutTemplate size={15} />
           Visualize
         </button>
-        <button title="Compare (C)" aria-pressed={compare} onClick={onCompare}>
+        <button
+          disabled={!connected}
+          title="Compare (C)"
+          aria-pressed={compare}
+          onClick={onCompare}
+        >
           <Columns2 size={15} />
           Compare
         </button>
       </div>
       <div className="canvas-caption">
         <span className="tiny-dot" />
-        <span className="media-name">{media?.name || "Connected sources"}</span>
-        <span>Original retained</span>
+        <span className="media-name">
+          {connected
+            ? media?.name || "Connected sources"
+            : "No connected source"}
+        </span>
+        {connected && <span>Original retained</span>}
       </div>
     </div>
   );

@@ -15,7 +15,7 @@ import { REFERENCE_PRESENTATION } from "../shared/reference-presentation.js";
 import { GLASS_VARIANTS } from "../shared/glass-variants.js";
 import { api } from "./api.js";
 
-import { sourceForNode } from "../shared/source.js";
+import { sourceForNode, hasPreviewInput } from "../shared/source.js";
 import { Thumbnail } from "./Thumbnail.js";
 const GenerationPanel = lazy(async () => ({
   default: (await import("./GenerationPanel.js")).GenerationPanel,
@@ -53,6 +53,7 @@ export function StylesRail({
       selected?.type === "style"
         ? selected
         : p?.nodes.find((n) => n.type === "style");
+  const connected = !!p && hasPreviewInput(p);
   const sourceNode = p ? sourceForNode(p, p.outputId) : undefined;
   const source = sourceNode
     ? sourceNode.id +
@@ -70,7 +71,10 @@ export function StylesRail({
     if (compact && kind === "generative") setKind("styles");
   }, [compact, kind]);
   useEffect(() => {
-    if (!p) return;
+    if (!p || !connected) {
+      setSuggestions([]);
+      return;
+    }
     let alive = true;
     api<{ suggestions: { id: string }[] }>(`/projects/${p.id}/suggestions`)
       .then((result) => {
@@ -82,7 +86,7 @@ export function StylesRail({
     return () => {
       alive = false;
     };
-  }, [p?.id, source]);
+  }, [p?.id, source, connected]);
   useEffect(
     () => () => {
       if (hoverTimer.current) clearTimeout(hoverTimer.current);
@@ -129,7 +133,12 @@ export function StylesRail({
   const preview = (d: Entry, width: number) =>
     `/api/projects/${p?.id}/preview?width=${width}&style=${encodeURIComponent(d.id)}${d.variant ? `&variant=${d.variant}` : ""}&v=${encodeURIComponent(source || "")}`;
   const hover = (d: Entry) => {
-    if (kind !== "styles" || flow || !matchMedia("(hover: hover)").matches)
+    if (
+      kind !== "styles" ||
+      flow ||
+      !connected ||
+      !matchMedia("(hover: hover)").matches
+    )
       return;
     if (hoverTimer.current) clearTimeout(hoverTimer.current);
     hoverTimer.current = setTimeout(
@@ -163,10 +172,16 @@ export function StylesRail({
       <button
         className="style-choice"
         aria-label={d.name}
+        aria-pressed={
+          kind === "styles"
+            ? current?.mode === d.id &&
+              (!d.variant || current.params.glassVariant === d.variant)
+            : undefined
+        }
         title={d.description}
         onClick={() => choose(d)}
       >
-        {kind === "styles" ? (
+        {kind === "styles" && connected ? (
           <Thumbnail src={preview(d, 192)} />
         ) : (
           <div className={"effect-sample effect-" + d.id}>
@@ -201,6 +216,24 @@ export function StylesRail({
     if (items) items.push(entry);
     else groups.set(entry.category, [entry]);
   }
+  if (!connected && !flow && !compact)
+    return (
+      <aside className="style-rail">
+        <div className="rail-title">
+          Styles
+          <button
+            className="icon-button"
+            onClick={onCollapse}
+            aria-label="Collapse styles"
+          >
+            <PanelLeftClose size={16} />
+          </button>
+        </div>
+        <p className="empty-note">
+          Connect an image or shape to the output in Flow to preview styles.
+        </p>
+      </aside>
+    );
   if (compact)
     return (
       <aside className="compact-style-rail" aria-label="Compact styles">
@@ -228,7 +261,7 @@ export function StylesRail({
               onMouseEnter={() => hover(d)}
               onMouseLeave={stopHover}
             >
-              {kind === "effects" ? (
+              {kind === "effects" || !connected ? (
                 d.name.slice(0, 2)
               ) : (
                 <Thumbnail src={preview(d, 92)} />
@@ -256,6 +289,7 @@ export function StylesRail({
       </div>
       <div className="rail-switch" role="group" aria-label="Catalog">
         <button
+          aria-pressed={kind === "styles"}
           className={kind === "styles" ? "active" : ""}
           onClick={() => {
             setCategory("");
@@ -266,6 +300,7 @@ export function StylesRail({
         </button>
         {flow ? (
           <button
+            aria-pressed={kind === "effects"}
             className={kind === "effects" ? "active" : ""}
             onClick={() => {
               setCategory("");
@@ -277,6 +312,7 @@ export function StylesRail({
           </button>
         ) : (
           <button
+            aria-pressed={kind === "generative"}
             className={kind === "generative" ? "active" : ""}
             onClick={() => {
               stopHover();
@@ -327,6 +363,7 @@ export function StylesRail({
             ).map((v) => (
               <button
                 key={v}
+                aria-pressed={view === v}
                 className={view === v ? "active" : ""}
                 onClick={() => {
                   stopHover();

@@ -10,7 +10,7 @@ function git(...args) {
 }
 const paths = git("ls-files", "--cached", "-z").split("\0").filter(Boolean);
 const privatePath =
-  /(^|\/)(?:\.local-data|\.superpowers|outputs|test-results|playwright-report|dist|node_modules|\.venv|\.idea|\.vscode|\.cache)(?:\/|$)|(?:^|\/)(?:\.mcp\.json.*|service-token|\.env(?:\.(?!example$).*)?)$|\.(?:form\.json|key|pem|p12|pfx|log)$|\.before-form-studio-/i;
+  /(^|\/)(?:\.local-data|\.superpowers|outputs|test-results|playwright-report|dist|node_modules|\.venv|\.idea|\.vscode|\.cache)(?:\/|$)|(?:^|\/)(?:\.mcp\.json.*|service-token|\.env(?:\.(?!example$).*)?)$|\.(?:(?:ascii|form)\.json|key|pem|p12|pfx|log)$|\.before-(?:ascii|form)-studio-/i;
 const flagged = new Set(paths.filter((file) => privatePath.test(file)));
 const patterns = [
   "[[:alpha:]]:[/\\\\]+(Users|Documents and Settings|nvm4w)[/\\\\]+",

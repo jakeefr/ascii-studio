@@ -11,7 +11,7 @@ import {
   ensureService,
 } from "../shared/runtime.js";
 const server = new McpServer(
-  { name: "form-studio", version: "0.1.0" },
+  { name: "ascii-studio", version: "0.1.0" },
   {
     instructions:
       "A local image/video-effects studio. Import the ACTUAL attached file as source; never redraw or approximate it. Additional reference images have role reference and do not replace the source. Read the catalog/schema, edit a versioned project with typed commands, render and inspect its inline preview, then export only when requested. Tone/vibe interpretation happens in this chat; all image effects run locally. Studio and Flow show the same project.",

@@ -9,6 +9,7 @@ import {
 import type { Job } from "../shared/model.js";
 import type { StudioState } from "./state.js";
 import { api } from "./api.js";
+import { PreviewImage } from "./PreviewImage.js";
 import { Thumbnail } from "./Thumbnail.js";
 export function VisualizeStage({
   s,
@@ -31,7 +32,9 @@ export function VisualizeStage({
   const layout = layoutById(layoutId),
     busy = starting || (!!job && ["queued", "running"].includes(job.status));
   useEffect(() => {
-    dialog.current?.showModal();
+    const el = dialog.current!;
+    el.showModal();
+    return () => el.close();
   }, []);
   useEffect(() => {
     if (!pendingSelections.current && p.visualization?.layoutId)
@@ -157,7 +160,7 @@ export function VisualizeStage({
         </aside>
         <main className="layout-workspace">
           <div className="layout-preview-wrap">
-            <img
+            <PreviewImage
               data-testid="layout-preview"
               src={preview(layoutId, 1200)}
               alt={layout.label + " using your current artwork"}

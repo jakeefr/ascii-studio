@@ -31,7 +31,7 @@ import {
   decodeRecipe,
 } from "../shared/project.js";
 import { probeVideo } from "./media.js";
-import { sourceForNode } from "../shared/source.js";
+import { sourceForNode, hasPreviewInput } from "../shared/source.js";
 type RecordFile = { project: Project; past: Project[]; future: Project[] };
 export type Preset = {
   id: string;
@@ -374,15 +374,47 @@ export class StudioStore {
       return next;
     });
   }
+  private lastConnected(record: RecordFile): Project {
+    const previous = record.past.findLast((p) => hasPreviewInput(p));
+    if (!previous)
+      throw new Error("No connected version in this project's undo history.");
+    const project = projectSchema.parse(previous);
+    validateGraph(project, true);
+    return project;
+  }
+  async connectedPreview(id: string) {
+    const record = await this.record(id);
+    return hasPreviewInput(record.project)
+      ? record.project
+      : this.lastConnected(record);
+  }
   async history(
     id: string,
-    direction: "undo" | "redo",
+    direction: "undo" | "redo" | "restore-connected",
     revision: number,
   ): Promise<Project> {
     return this.serial(id, async () => {
       const r = await this.record(id);
       if (r.project.revision !== revision)
         throw new Error("Revision conflict. Read the project and retry.");
+      if (direction === "restore-connected") {
+        if (hasPreviewInput(r.project))
+          throw new Error("The output is already connected.");
+        const previous = this.lastConnected(r);
+        const next = {
+          ...previous,
+          name: r.project.name,
+          revision: revision + 1,
+          updatedAt: new Date().toISOString(),
+        };
+        await this.assertAssets(next);
+        await this.atomic(this.projectPath(id), {
+          project: next,
+          past: [...r.past.slice(-49), r.project],
+          future: [],
+        });
+        return next;
+      }
       const from = direction === "undo" ? r.past : r.future,
         to = direction === "undo" ? r.future : r.past;
       const prev = from.pop();
@@ -527,7 +559,7 @@ export class StudioStore {
         throw Error("Portable project has more than64 referenced assets");
     }
     return {
-      format: "form-studio/project-v1",
+      format: "ascii-studio/project-v1",
       fonts: await Promise.all(
         localFonts
           .filter((f) => requestedFonts.has(f.family))
@@ -538,7 +570,7 @@ export class StudioStore {
             ).toString("base64"),
           })),
       ),
-      project: p,
+      project: { ...p, schema: "ascii-studio/v1" },
       assets: await Promise.all(
         [...ids].map(async (id) => {
           const a = await this.getAsset(id);
@@ -557,11 +589,13 @@ export class StudioStore {
   async importPortable(raw: unknown): Promise<Project> {
     const v = raw as any;
     if (
-      v?.format !== "form-studio/project-v1" ||
+      !["ascii-studio/project-v1", "form-studio/project-v1"].includes(
+        v?.format,
+      ) ||
       !Array.isArray(v.assets) ||
       v.assets.length > 64
     )
-      throw new Error("Not a Form Studio project package");
+      throw new Error("Not an ASCII Studio project package");
     const p = projectSchema.parse(v.project);
     if (
       v.fonts !== undefined &&

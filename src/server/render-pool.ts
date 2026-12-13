@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { Worker } from "node:worker_threads";
 import { existsSync } from "node:fs";
 import type { Project } from "../shared/model.js";
@@ -36,7 +37,23 @@ export class RenderPool {
   ): Promise<Result> {
     if (this.closed) return Promise.reject(new Error("Renderer is closed"));
     if (signal?.aborted) return Promise.reject(signal.reason);
-    const key = JSON.stringify([project, options]),
+    // Hash the entire snapshot. A hover preview can share the saved revision
+    // while having different parameters. Explicit targets also bypass crop/text.
+    const key = createHash("sha256")
+        .update(
+          JSON.stringify([
+            project,
+            options.width,
+            options.height,
+            options.time ?? 0,
+            options.targetNode,
+            options.original ?? false,
+            options.layoutId,
+            options.layoutWidth,
+            options.layoutScale,
+          ]),
+        )
+        .digest("hex"),
       cached = this.cache.get(key);
     if (cached) {
       this.cache.delete(key);
@@ -107,16 +124,26 @@ export class RenderPool {
           if (!task || message.id !== task.id) return;
           slot.task = undefined;
           if (message.error) task.reject(new Error(message.error));
+          else if (!ArrayBuffer.isView(message.png))
+            task.reject(
+              new Error(
+                "The render worker returned no image. Restart the studio and retry.",
+              ),
+            );
           else {
             const result = {
-              png: Buffer.from(message.png),
+              png: Buffer.from(
+                message.png.buffer,
+                message.png.byteOffset,
+                message.png.byteLength,
+              ),
               revision: message.revision,
               threadId: message.threadId,
             };
-            if ((task.options.width || 1000) <= 320) {
+            if (result.png.length <= 16e6) {
               this.cache.set(task.key, result);
               this.cacheBytes += result.png.length;
-              while (this.cache.size > 96 || this.cacheBytes > 32e6) {
+              while (this.cache.size > 96 || this.cacheBytes > 48e6) {
                 const oldest = this.cache.keys().next().value!;
                 this.cacheBytes -= this.cache.get(oldest)!.png.length;
                 this.cache.delete(oldest);

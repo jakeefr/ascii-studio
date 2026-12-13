@@ -149,7 +149,7 @@ export const animationSchema = z
   .strict();
 export const projectSchema = z
   .object({
-    schema: z.literal("form-studio/v1"),
+    schema: z.enum(["ascii-studio/v1","form-studio/v1"]),
     id: idSchema,
     name: z.string().min(1).max(100),
     revision: z.number().int().min(0),

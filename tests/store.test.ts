@@ -143,3 +143,17 @@ describe("original assets and saved projects", () => {
     expect((await store.get(p.id)).revision).toBe(1);
   });
 });
+
+it("never substitutes historical images for an unconnected project with no source", async () => {
+  const store = await new StudioStore(
+    await mkdtemp(join(tmpdir(), "ascii-empty-")),
+  ).init();
+  const p = await store.create();
+  await expect(store.connectedPreview(p.id)).rejects.toThrow(
+    /No connected version/,
+  );
+  await expect(store.history(p.id, "restore-connected", 0)).rejects.toThrow(
+    /No connected version/,
+  );
+  expect(await store.get(p.id)).toEqual(p);
+});
