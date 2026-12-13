@@ -36,7 +36,7 @@ import { RenderPool } from "./render-pool.js";
 import { processingSchema } from "../shared/processing.js";
 import { suggestStyles } from "../engine/suggestions.js";
 import { InferenceQueue, type LocalBackend } from "./inference-jobs.js";
-import { loadImage } from "@napi-rs/canvas";
+import { loadRaster } from "../engine/raster.js";
 import { LAYOUTS, LAYOUT_GROUPS, layoutById } from "../shared/layouts.js";
 import { layoutIdSchema, commandSchema } from "../shared/model.js";
 import { outputSettings } from "../shared/output.js";
@@ -189,7 +189,7 @@ export async function buildApp({
     if (job.status !== "complete" || !job.result?.assetId)
       throw new Error("Inference result is not ready");
     const asset = await store.getAsset(job.result.assetId),
-      image = await loadImage(asset.path),
+      image = await loadRaster(asset.path),
       factor = Math.min(1, 1024 / image.width, 1024 / image.height),
       preview = canvas(image.width * factor, image.height * factor);
     preview

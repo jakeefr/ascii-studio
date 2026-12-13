@@ -8,7 +8,7 @@ import {
 } from "node:fs/promises";
 import { resolve, join, basename, extname, isAbsolute } from "node:path";
 import { createHash } from "node:crypto";
-import { loadImage } from "@napi-rs/canvas";
+import { loadRaster, signature } from "../engine/raster.js";
 import { readPngRecipe } from "./png-recipe.js";
 import {
   listLocalFonts,
@@ -126,17 +126,13 @@ export class StudioStore {
       throw new Error("Choose a media file smaller than 512 MB");
     const name = basename(input.name || file || "image.png").slice(0, 200);
     const ext = extname(name).toLowerCase();
-    const video = [".mp4", ".mov", ".webm", ".mkv", ".avi", ".m4v"].includes(
-      ext,
-    );
+    const png = bytes.subarray(0, 8).equals(signature);
+    const video =
+      !png && [".mp4", ".mov", ".webm", ".mkv", ".avi", ".m4v"].includes(ext);
     let extension = ext.slice(1),
       mime = "";
     if (!video) {
-      if (
-        bytes
-          .subarray(0, 8)
-          .equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
-      ) {
+      if (png) {
         extension = "png";
         mime = "image/png";
       } else if (bytes[0] === 255 && bytes[1] === 216) {
@@ -196,7 +192,7 @@ export class StudioStore {
       };
       if (video) metadata = await probeVideo(path);
       else {
-        const img = await loadImage(bytes);
+        const img = await loadRaster(bytes);
         metadata = { width: img.width, height: img.height };
       }
       if (

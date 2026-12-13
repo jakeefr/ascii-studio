@@ -1,3 +1,4 @@
+import { loadRaster } from "../engine/raster.js";
 import { loadImage, type Image, type Canvas } from "@napi-rs/canvas";
 import type { StudioStore } from "./store.js";
 import { execFileAsync } from "./media.js";
@@ -33,7 +34,7 @@ export function assetResolver(store: StudioStore) {
     if (cache.has(key)) return cache.get(key)!;
     const image =
       a.kind === "image"
-        ? await loadImage(a.path)
+        ? await loadRaster(a.path)
         : await loadImage(
             (
               await execFileAsync(

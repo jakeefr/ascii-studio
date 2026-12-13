@@ -1,6 +1,6 @@
 import { mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
-import { loadImage } from "@napi-rs/canvas";
+import { loadRaster } from "../engine/raster.js";
 import { canvas, resize } from "../engine/utils.js";
 import { finishGeneration } from "../engine/generative-treatment.js";
 import { generationPrompt } from "../shared/generative-presets.js";
@@ -288,7 +288,7 @@ export class InferenceQueue {
               "Inference worker returned an unexpected output path",
             );
           const bytes = await readFile(output),
-            image = await loadImage(bytes),
+            image = await loadRaster(bytes),
             nativeWidth = image.width,
             nativeHeight = image.height;
           if (

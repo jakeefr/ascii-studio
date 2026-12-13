@@ -1,9 +1,5 @@
-import {
-  type Canvas,
-  type Image,
-  loadImage,
-  GlobalFonts,
-} from "@napi-rs/canvas";
+import { loadRaster } from "./raster.js";
+import { type Canvas, type Image, GlobalFonts } from "@napi-rs/canvas";
 import { glyphStyles, type Project } from "../shared/model.js";
 import { validateGraph } from "../shared/project.js";
 import { styleById, effectById, validateParams } from "../shared/catalog.js";
@@ -104,7 +100,7 @@ export async function renderProject(
         const src = await resolveAsset(n.assetId!, time);
         const img =
           typeof src === "string" || Buffer.isBuffer(src)
-            ? await loadImage(src)
+            ? await loadRaster(src)
             : src;
         if (native.background) {
           x.fillStyle = native.background;
@@ -209,7 +205,7 @@ export async function renderProject(
         const asset = await resolveAsset(processing.depth.assetId, time);
         const image =
           typeof asset === "string" || Buffer.isBuffer(asset)
-            ? await loadImage(asset)
+            ? await loadRaster(asset)
             : asset;
         depth = canvas(width, height);
         depth

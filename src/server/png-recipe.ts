@@ -1,6 +1,6 @@
 import { decodeRecipe } from "../shared/project.js";
-const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-  keyword = "AsciiStudioRecipe";
+import { pngChunks, signature } from "../engine/raster.js";
+const keyword = "AsciiStudioRecipe";
 function recipeOffset(data: Buffer) {
   for (const key of [keyword, "FormStudioRecipe"]) {
     if (data.subarray(0, key.length + 1).equals(Buffer.from(key + "\0")))
@@ -17,33 +17,16 @@ function checksum(bytes: Buffer) {
   return (c ^ 0xffffffff) >>> 0;
 }
 function chunks(png: Buffer) {
-  if (!png.subarray(0, 8).equals(signature)) throw Error("Use a valid PNG");
-  const result: { type: string; data: Buffer; raw: Buffer }[] = [];
-  let offset = 8,
-    ended = false;
-  while (offset < png.length) {
-    if (png.length - offset < 12) throw Error("Truncated PNG chunk");
-    const length = png.readUInt32BE(offset);
-    if (length > png.length - offset - 12)
-      throw Error("Invalid PNG chunk length");
-    const type = png.toString("ascii", offset + 4, offset + 8),
-      data = png.subarray(offset + 8, offset + 8 + length),
-      raw = png.subarray(offset, offset + 12 + length);
+  const parts = [...pngChunks(png)];
+  for (const { type, data, raw } of parts) {
     if (
       type === "tEXt" &&
       recipeOffset(data) > 0 &&
       checksum(raw.subarray(4, -4)) !== raw.readUInt32BE(raw.length - 4)
     )
       throw Error("PNG recipe checksum is invalid");
-    result.push({ type, data, raw });
-    offset += 12 + length;
-    if (type === "IEND") {
-      ended = true;
-      break;
-    }
   }
-  if (!ended) throw Error("PNG end chunk is missing");
-  return result;
+  return parts;
 }
 export function attachPngRecipe(png: Buffer, recipe: string): Buffer {
   if (recipe.length > 100000)
