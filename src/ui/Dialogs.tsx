@@ -80,6 +80,7 @@ export function ExportDialog({
     [mute, setMute] = useState(false),
     [duration, setDuration] = useState(s.project!.animation.duration),
     [fps, setFps] = useState("source"),
+    [acceleration, setAcceleration] = useState("auto"),
     [jpegQuality, setJpegQuality] = useState(92),
     [matte, setMatte] = useState("#080808"),
     [includeRecipe, setIncludeRecipe] = useState(true),
@@ -134,6 +135,7 @@ export function ExportDialog({
           mute,
           ...(format === "png" ? { includeRecipe } : {}),
           ...(format === "jpeg" ? { jpegQuality, matte } : {}),
+          ...(["mp4", "gif"].includes(format) ? { acceleration } : {}),
           ...(["mp4", "gif"].includes(format) && fps !== "source"
             ? { fps: Number(fps) }
             : {}),
@@ -265,6 +267,51 @@ export function ExportDialog({
         )}
         {["mp4", "gif"].includes(format) && (
           <>
+            <label className="select-line">
+              Acceleration
+              <select
+                aria-label="Acceleration"
+                disabled={!!busy}
+                value={acceleration}
+                onChange={(e) => {
+                  setJob(undefined);
+                  setAcceleration(e.target.value);
+                }}
+              >
+                <option value="auto">Auto</option>
+                <option value="gpu">Prefer GPU</option>
+                <option value="cpu">CPU only</option>
+              </select>
+            </label>
+            <p className="fine-print" role="status">
+              {job?.acceleration ? (
+                <>
+                  {job.acceleration.renderer}
+                  {job.acceleration.adapter
+                    ? " (" + job.acceleration.adapter + ")"
+                    : ""}{" "}
+                  · {job.acceleration.encoder}
+                  {job.acceleration.note && (
+                    <>
+                      <br />
+                      {job.acceleration.note}
+                    </>
+                  )}
+                </>
+              ) : acceleration === "cpu" ? (
+                "Use software rendering and encoding."
+              ) : (
+                <>
+                  {acceleration === "auto"
+                    ? "Larger exports use available hardware."
+                    : "Try hardware even for short clips."}{" "}
+                  Compatible ASCII styles use WebGPU.
+                  {format === "mp4" &&
+                    " MP4 can also use hardware encoding."}{" "}
+                  CPU fallback is automatic.
+                </>
+              )}
+            </p>
             <label className="select-line">
               Frame rate
               <select

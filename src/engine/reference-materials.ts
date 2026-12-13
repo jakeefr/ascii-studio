@@ -95,6 +95,14 @@ const alphabets: Record<string, string> = {
   math: "∑∏∞√∫±×÷",
   katakana: "アイウエオカキクケコサシスセソ",
 };
+export function studioGlyphSettings(p: Params) {
+  const chars = [
+    ...(p.asciiStudioCharPreset === "custom"
+      ? String(p.asciiStudioChars)
+      : alphabets[String(p.asciiStudioCharPreset)] || alphabets.standard),
+  ];
+  return { chars, pal: palettes[String(p.asciiPalette)] || palettes.acidPop };
+}
 function sample(data: Uint8ClampedArray, w: number, h: number) {
   return (x: number, y: number) => {
     const i =
@@ -160,12 +168,7 @@ export function referenceMaterial(
     x.fillRect(0, 0, w, h);
     x.font = `${cell}px "Geist Mono",monospace`;
     x.textBaseline = "top";
-    const chars = [
-        ...(p.asciiStudioCharPreset === "custom"
-          ? String(p.asciiStudioChars)
-          : alphabets[String(p.asciiStudioCharPreset)] || alphabets.standard),
-      ],
-      pal = palettes[String(p.asciiPalette)] || palettes.acidPop;
+    const { chars, pal } = studioGlyphSettings(p);
     const grid: GlyphGrid = {
       cols,
       rows,

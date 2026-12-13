@@ -94,7 +94,7 @@ An agent with terminal access can also run `npx tsx scripts/studio-cli.ts list_p
 Select **Animation** in the right-hand toolbar. Choose **New ASCII background** for a separate 1280 × 720 gradient project, or select **Characters** on an existing photo. Choose **Aurora**, **Wave**, **Ripple**, or **Rain** and press **Play** on the canvas.
 
 - Scrub the timeline and set direction, cycles, density, intensity, duration, and frame rate. Change the type and colors in **Style settings**.
-- Choose **Export animation** for MP4, or select GIF for a repeating file up to 15 seconds. Both require FFmpeg. An MP4 player needs repeat enabled for continuous playback.
+- Choose **Export animation** for MP4, or select GIF for a repeating file up to 15 seconds. Both require FFmpeg. Leave [Acceleration](#gpu-acceleration) on **Auto** to use available hardware. An MP4 player needs repeat enabled for continuous playback.
 - Each pattern repeats after a whole number of cycles. A moving source or additional timed effects can introduce a seam. Keep the source still for a seamless background.
 
 <details>
@@ -140,6 +140,39 @@ Choose **Characters** or **ASCII Studio** in character mode. In **Style settings
 - Set **Edge characters** in the order vertical, rising diagonal, horizontal, falling diagonal, and optional low horizontal. The default is `|/-\_`. With four symbols, the horizontal character also draws low lines.
 
 Choose **Export → JSON** for the full grid of selected characters and colors. For a project with later raster effects, export the character node directly.
+
+## GPU acceleration
+
+In **Export**, choose **MP4** or **GIF** and look for **Acceleration**. The export dialog shows the renderer, the GPU vendor and architecture when available, and the encoder that handled your file.
+
+| Setting | When to use it |
+| --- | --- |
+| **Auto** (default) | Use available hardware for larger exports. Small jobs stay on CPU to avoid startup overhead. |
+| **Prefer GPU** | Try hardware even for short clips, or check which parts of your project can use it. |
+| **CPU only** | Use the original software renderer and encoder. Choose this for consistent character edges across exports. |
+
+**Drawing frames.** The local server requests a high-performance WebGPU adapter through the optional `webgpu` package installed by `npm ci`. It computes motion, selects characters and composites their pixels on the GPU. Try an Aurora, Wave, Ripple or Rain loop, or connect a video directly to Characters, Mixed glyphs, Block, Dots or ASCII Studio in character mode. Use a whole-pixel font size at the export scale. Anti-aliasing can differ slightly from the CPU version.
+
+**Encoding MP4.** FFmpeg tests a real H.264 encode before using NVIDIA NVENC, Intel Quick Sync, AMD AMF on Windows, VA-API on Linux or Apple VideoToolbox on macOS. This works independently of WebGPU. For example, a project with text overlays can show **CPU · h264_nvenc**. Drivers, OS permissions and your FFmpeg build determine which encoders work. GIF encoding, video decoding, stills and editor previews stay on CPU.
+
+**Fallback.** Variable frame timing, extra effects, edge following and other unsupported settings use the CPU renderer to preserve your edits. If a hardware export fails mid-render, the studio retries from the first frame in software. No GPU setup is required to use the editor.
+
+Agents can pass `acceleration` as `"auto"`, `"gpu"` or `"cpu"` to `export_project` and read the actual renderer and encoder from `get_job`. Try this prompt.
+
+> Export this clip as MP4 with Prefer GPU. Keep the source audio and frame rate. Wait for completion, then tell me which renderer and encoder ran and where you saved the file.
+
+### Measure your machine
+
+After `npm run build`, run `npm run benchmark:gpu`. It creates a temporary library, times complete CPU and hardware-preferred MP4 exports, and checks dimensions, timestamps, duration, audio, motion and visual similarity to the CPU output. Check the reported renderer and encoder for fallback. Speed depends on the GPU, CPU, drivers, frame size, character density and time spent moving frames.
+
+On one Windows machine with a Ryzen 9 5900X and an NVIDIA RTX 3080 Ti, both jobs used WebGPU and NVENC in **Prefer GPU** mode. Each time below is the median of three complete 1280 × 720 exports at 24 fps for two seconds (48 frames), including renderer startup and encoding.
+
+| MP4 project | CPU + libx264 | WebGPU + NVENC | Speedup |
+| --- | ---: | ---: | ---: |
+| Aurora background | 5.32 s | 1.61 s | 3.3× |
+| Video with audio → Characters | 7.88 s | 2.51 s | 3.1× |
+
+These are examples from one system under varying load. Auto checks job size and available hardware. It does not benchmark or rank every installed GPU.
 
 ## Rendering and performance
 

@@ -7,6 +7,7 @@ The [MIT License](LICENSE) covers the original ASCII Studio code. Third-party co
 - The slider and resizable panels adapt Pebble Free components. Copyright 2026 Praxys Solutions LLC. The complete MIT and upstream notices are retained in [slider.tsx](src/ui/primitives/slider.tsx) and [resizable.tsx](src/ui/primitives/resizable.tsx).
 - [Geist Sans](public/fonts/Geist-OFL.txt), [Geist Mono](public/fonts/GeistMono-OFL.txt), and [Press Start 2P](public/fonts/PressStart2P-OFL.txt) are bundled under the SIL Open Font License. The links point to the accompanying notices.
 - React, React Flow, Radix, Fastify, native Canvas, Lucide, the MCP SDK, and other dependencies retain their respective licenses. See the [lockfile](package-lock.json) and the notices in each package.
+- [Dawn’s Node WebGPU bindings](https://github.com/dawn-gpu/node-webgpu) are an optional dependency for GPU rendering. See the MIT license and bundled notices in the package.
 - [FFmpeg and FFprobe](https://ffmpeg.org/legal.html) are optional external programs. They are not bundled with this repository.
 
 ## Artwork and optional models

@@ -5,6 +5,9 @@ const fract = (v: number) => v - Math.floor(v);
 
 // Evaluate the field at the requested frame. No previous frame or playback
 // clock is needed, so seeks and parallel renders use exactly the same phase.
+export function rainOffset(col: number) {
+  return fract(Math.sin((col + 1) * 78.233) * 43758.5453);
+}
 export function glyphMotion(
   animation: Project["animation"],
   time: number,
@@ -23,7 +26,7 @@ export function glyphMotion(
     switch (animation.pattern) {
       case "rain": {
         // Stagger columns with repeatable offsets and whole turns per loop.
-        const offset = fract(Math.sin((col + 1) * 78.233) * 43758.5453);
+        const offset = rainOffset(col);
         const trail = fract(
           offset + phase * (1 + Math.floor(offset * 3)) - (v * density) / 4,
         );

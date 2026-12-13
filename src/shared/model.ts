@@ -418,6 +418,12 @@ export const exportSchema = z
       "md",
       "project",
     ]),
+    acceleration: z
+      .enum(["auto", "gpu", "cpu"])
+      .optional()
+      .describe(
+        "MP4/GIF: auto selects hardware for larger jobs, gpu prefers hardware even for short clips, cpu uses software only.",
+      ),
     scale: z.number().min(0.1).max(4).default(1),
     time: z.number().min(0).max(36000).default(0),
     mute: z.boolean().default(false),
@@ -435,6 +441,11 @@ export const exportSchema = z
   })
   .strict()
   .superRefine((value, ctx) => {
+    if (value.acceleration && !["mp4", "gif"].includes(value.format))
+      ctx.addIssue({
+        code: "custom",
+        message: "Acceleration only applies to MP4 and GIF.",
+      });
     if (
       value.glyphs &&
       !["txt", "md", "html", "svg", "json"].includes(value.format)
@@ -482,6 +493,12 @@ export type Job = {
   progress: number;
   format: string;
   createdAt: string;
+  acceleration?: {
+    renderer: "CPU" | "WebGPU";
+    adapter?: string;
+    encoder: string;
+    note?: string;
+  };
   result?: {
     path: string;
     url: string;

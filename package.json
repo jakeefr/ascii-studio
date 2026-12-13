@@ -13,6 +13,7 @@
     "test": "vitest run",
     "check": "npm run typecheck && npm test",
     "check:repo": "node scripts/check-repo.mjs",
+    "benchmark:gpu": "node scripts/benchmark-gpu.mjs",
     "benchmark": "node scripts/benchmark-render.mjs",
     "test:ui": "playwright test",
     "setup": "tsx scripts/setup.ts"
@@ -40,10 +41,14 @@
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
     "@vitejs/plugin-react": "^5.1.0",
+    "@webgpu/types": "0.1.74",
     "prettier": "^3.10.1",
     "tsx": "^4.20.0",
     "typescript": "^5.9.3",
     "vite": "^7.2.0",
     "vitest": "^4.0.0"
+  },
+  "optionalDependencies": {
+    "webgpu": "0.6.2"
   }
 }

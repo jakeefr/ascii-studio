@@ -1,3 +1,11 @@
+import { createGpuFrames } from "./gpu-process.js";
+import { glyphPlan, type GpuFrames } from "../engine/gpu-glyphs.js";
+import {
+  hardwareEncoder,
+  software,
+  shouldAccelerate,
+  videoCodec,
+} from "./video-hardware.js";
 import {
   mkdir,
   writeFile,
@@ -9,7 +17,7 @@ import {
 import { join, resolve, sep } from "node:path";
 import { spawn, type ChildProcess } from "node:child_process";
 import { pipeline } from "node:stream/promises";
-import { ImageData } from "@napi-rs/canvas";
+import { type Canvas, ImageData } from "@napi-rs/canvas";
 import {
   exportSchema,
   idSchema,
@@ -257,43 +265,6 @@ export class ExportQueue {
                 n.processing?.depth?.enabled ||
                 n.processing?.motion?.enabled),
           );
-        const streams = new Map<string, ReturnType<typeof frameStream>>();
-        for (const a of sources)
-          if (a.kind === "video")
-            streams.set(a.id, frameStream(a, width, height, control.children));
-        const still = assetResolver(this.store);
-        const state = new Map<
-          string,
-          { index: number; current: any; next?: IteratorResult<any> }
-        >();
-        const resolver: AssetResolver = async (id, time) => {
-          const stream = streams.get(id);
-          if (!stream) return still(id, time);
-          const a = sources.find((a) => a.id === id)!;
-          let s = state.get(id);
-          if (!s) {
-            s = { index: -1, current: null, next: await stream.next() };
-            state.set(id, s);
-          }
-          const stamps = a.timestamps || [];
-          const at = (index: number) =>
-            (stamps[index] ?? index / (a.fps || 24)) - (stamps[0] || 0);
-          while (
-            s.next &&
-            !s.next.done &&
-            (s.index < 0 || at(s.index + 1) <= time + 0.000001)
-          ) {
-            s.current = s.next.value;
-            s.index++;
-            s.next = await stream.next();
-          }
-          if (!s.current) throw new Error("Video decoder returned no frames");
-          return s.current;
-        };
-        const report = async (i: number) => {
-          job.progress = Math.round(((i + 1) / times.length) * 88);
-          if (i % 10 === 0) await this.persist(job);
-        };
         // Fit whole glyph cycles to an explicit still export length. Never
         // retime connected videos or mutate the saved project.
         const animation = p.animation;
@@ -305,8 +276,107 @@ export class ExportQueue {
           duration !== animation.duration
             ? { ...p, animation: { ...animation, duration } }
             : p;
-        async function* frames() {
-          try {
+
+        const regular = times.every((t, i) => Math.abs(t - i / fps) < 0.000001);
+        const accelerated = shouldAccelerate(
+          o.acceleration,
+          width,
+          height,
+          times.length,
+        );
+        const plan =
+          accelerated && !staticFrame && regular
+            ? glyphPlan(clip, width, height, o.targetNode)
+            : undefined;
+        // Each attempt owns its decoder streams. A device failure must replay
+        // from frame zero, with the same audio mapping and timing.
+        const encode = async (hardware: boolean, retry = false) => {
+          check();
+          // Probe video hardware while the separate renderer initializes.
+          const encoderReady =
+            hardware && o.format === "mp4" && width >= 160 && height >= 120
+              ? hardwareEncoder()
+              : software;
+          let gpu: GpuFrames | undefined;
+          let note = retry ? "Hardware failed. Retried on CPU." : undefined;
+          if (hardware && plan) {
+            try {
+              gpu = await createGpuFrames(plan, control.children);
+            } catch {
+              note = "WebGPU unavailable. Using CPU rendering.";
+            }
+          } else if (hardware && !plan) {
+            note = staticFrame
+              ? "Static artwork renders once."
+              : !regular
+                ? "Using CPU to preserve variable timing."
+                : "Using CPU for this effect stack.";
+          } else if (!hardware && !retry && o.acceleration !== "cpu")
+            note = "Small export. Using CPU.";
+          const encoder = await encoderReady;
+          job.acceleration = {
+            renderer: gpu ? "WebGPU" : "CPU",
+            adapter: gpu?.adapter,
+            encoder: o.format === "gif" ? "gif" : encoder.name,
+            note,
+          };
+          job.progress = 0;
+          // Same-size video can go straight from the decoder to WebGPU.
+          const direct =
+            gpu &&
+            primary &&
+            primary.width === width &&
+            primary.height === height &&
+            !native.background &&
+            sources.length === 1;
+          const streams = new Map<string, ReturnType<typeof frameStream>>();
+          for (const a of sources)
+            if (a.kind === "video")
+              streams.set(
+                a.id,
+                frameStream(a, width, height, control.children, !!direct),
+              );
+          const still = assetResolver(this.store);
+          type Frame = Canvas | Uint8ClampedArray;
+          const state = new Map<
+            string,
+            { index: number; current?: Frame; next: IteratorResult<Frame> }
+          >();
+          const frameAt = async (id: string, time: number) => {
+            const stream = streams.get(id);
+            if (!stream) return still(id, time);
+            const a = sources.find((a) => a.id === id)!;
+            let s = state.get(id);
+            if (!s) {
+              s = { index: -1, next: await stream.next() };
+              state.set(id, s);
+            }
+            const stamps = a.timestamps || [];
+            const at = (index: number) =>
+              (stamps[index] ?? index / (a.fps || 24)) - (stamps[0] || 0);
+            while (
+              s.next &&
+              !s.next.done &&
+              (s.index < 0 || at(s.index + 1) <= time + 0.000001)
+            ) {
+              s.current = s.next.value;
+              s.index++;
+              s.next = await stream.next();
+            }
+            if (!s.current) throw new Error("Video decoder returned no frames");
+            return s.current;
+          };
+          const resolver: AssetResolver = async (id, time) => {
+            const frame = await frameAt(id, time);
+            if (frame instanceof Uint8ClampedArray)
+              throw Error("Expected a canvas frame");
+            return frame;
+          };
+          const report = async (i: number) => {
+            job.progress = Math.round(((i + 1) / times.length) * 88);
+            if (i % 10 === 0) await this.persist(job);
+          };
+          async function* frames() {
             for (const [i, time] of times.entries()) {
               check();
               const out = await renderProject(clip, resolver, {
@@ -319,122 +389,171 @@ export class ExportQueue {
               yield out.canvas;
               await report(i);
             }
+          }
+          async function* rgba() {
+            if (gpu && plan) {
+              let uploaded = false;
+              for (const [i, time] of times.entries()) {
+                check();
+                let data: Uint8ClampedArray | undefined;
+                if (direct && primary) {
+                  const raw = await frameAt(primary.id, time);
+                  if (!(raw instanceof Uint8ClampedArray))
+                    throw Error("Expected a raw video frame");
+                  data = raw;
+                } else if (primary || !uploaded) {
+                  const frame = await renderProject(clip, resolver, {
+                    width,
+                    height,
+                    time,
+                    targetNode: plan.source,
+                  });
+                  data = frame.canvas
+                    .getContext("2d")
+                    .getImageData(0, 0, width, height).data;
+                  uploaded = true;
+                }
+                const pixels = await gpu.render(data, time);
+                check();
+                yield pixels;
+                await report(i);
+              }
+              return;
+            }
+            for await (const frame of frames()) {
+              const pixels = frame
+                .getContext("2d")
+                .getImageData(0, 0, width, height).data;
+              yield Buffer.from(
+                pixels.buffer,
+                pixels.byteOffset,
+                pixels.byteLength,
+              );
+            }
+          }
+          try {
+            check();
+            const args = ["-v", "error", "-y", ...(encoder.input ?? [])];
+            let input: AsyncIterable<Buffer> | undefined;
+            if (staticFrame) {
+              await writeFile(join(temp, "still.png"), await renderPng(0));
+              args.push(
+                "-framerate",
+                String(fps),
+                "-i",
+                join(temp, "still.png"),
+              );
+            } else if (regular) {
+              // Pipe regular frames with backpressure, bypassing PNG and temp files.
+              args.push(
+                "-f",
+                "rawvideo",
+                "-pixel_format",
+                "rgba",
+                "-video_size",
+                width + "x" + height,
+                "-framerate",
+                String(fps),
+                "-i",
+                "pipe:0",
+              );
+              input = rgba();
+            } else {
+              // Preserve irregular source timestamps using the concat demuxer.
+              const manifest: string[] = [];
+              let i = 0;
+              for await (const frame of frames()) {
+                const file = "frame-" + String(i).padStart(6, "0") + ".png";
+                await writeFile(join(temp, file), frame.toBuffer("image/png"));
+                const d =
+                  i < times.length - 1
+                    ? times[i + 1] - times[i]
+                    : Math.max(0.001, duration - times[i]);
+                manifest.push(
+                  "file '" + file + "'",
+                  "option framerate 1000000",
+                  "duration " + d.toFixed(9),
+                );
+                i++;
+              }
+              await writeFile(
+                join(temp, "frames.txt"),
+                manifest.join("\n") + "\n",
+              );
+              args.push(
+                "-f",
+                "concat",
+                "-safe",
+                "0",
+                "-i",
+                join(temp, "frames.txt"),
+              );
+            }
+            check();
+            const repeat =
+              staticFrame && times.length > 1
+                ? "loop=loop=" + (times.length - 1) + ":size=1:start=0,"
+                : "";
+            if (o.format === "mp4") {
+              if (primary?.hasAudio && !o.mute) args.push("-i", primary.path);
+              args.push("-map", "0:v:0");
+              if (primary?.hasAudio && !o.mute)
+                args.push("-map", "1:a:0", "-c:a", "aac");
+              else args.push("-an");
+              const finalFrameDuration = Math.max(
+                0.001,
+                duration - times.at(-1)!,
+              );
+              args.push(
+                "-vf",
+                repeat +
+                  "pad=ceil(iw/2)*2:ceil(ih/2)*2:color=black" +
+                  (encoder.upload ?? ""),
+                ...videoCodec(encoder),
+                "-enc_time_base",
+                "1:1000000",
+                "-fps_mode",
+                "passthrough",
+                "-bsf:v",
+                `setts=duration=${finalFrameDuration.toFixed(9)}/TB`,
+                "-video_track_timescale",
+                "90000",
+                "-t",
+                String(duration),
+                "-movflags",
+                "+faststart",
+                working,
+              );
+              resultWidth = Math.ceil(width / 2) * 2;
+              resultHeight = Math.ceil(height / 2) * 2;
+            } else
+              args.push(
+                "-filter_complex",
+                repeat +
+                  "split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer",
+                "-loop",
+                "0",
+                working,
+              );
+            await runEncoder(args, control.children, check, input);
           } finally {
+            gpu?.close();
             for (const stream of streams.values())
               await stream.return(undefined);
           }
+        };
+        try {
+          await encode(accelerated);
+        } catch (error) {
+          check();
+          if (
+            !job.acceleration ||
+            (job.acceleration.renderer === "CPU" &&
+              !job.acceleration.encoder.startsWith("h264_"))
+          )
+            throw error;
+          await encode(false, true);
         }
-        async function* rgba() {
-          for await (const frame of frames()) {
-            const pixels = frame
-              .getContext("2d")
-              .getImageData(0, 0, width, height).data;
-            yield Buffer.from(
-              pixels.buffer,
-              pixels.byteOffset,
-              pixels.byteLength,
-            );
-          }
-        }
-        const args = ["-v", "error", "-y"];
-        let input: AsyncIterable<Buffer> | undefined;
-        if (staticFrame) {
-          await writeFile(join(temp, "still.png"), await renderPng(0));
-          args.push("-framerate", String(fps), "-i", join(temp, "still.png"));
-        } else if (times.every((t, i) => Math.abs(t - i / fps) < 0.000001)) {
-          // Pipe regular frames with backpressure, bypassing PNG and temp files.
-          args.push(
-            "-f",
-            "rawvideo",
-            "-pixel_format",
-            "rgba",
-            "-video_size",
-            width + "x" + height,
-            "-framerate",
-            String(fps),
-            "-i",
-            "pipe:0",
-          );
-          input = rgba();
-        } else {
-          // Preserve irregular source timestamps using the concat demuxer.
-          const manifest: string[] = [];
-          let i = 0;
-          for await (const frame of frames()) {
-            const file = "frame-" + String(i).padStart(6, "0") + ".png";
-            await writeFile(join(temp, file), frame.toBuffer("image/png"));
-            const d =
-              i < times.length - 1
-                ? times[i + 1] - times[i]
-                : Math.max(0.001, duration - times[i]);
-            manifest.push(
-              "file '" + file + "'",
-              "option framerate 1000000",
-              "duration " + d.toFixed(9),
-            );
-            i++;
-          }
-          await writeFile(join(temp, "frames.txt"), manifest.join("\n") + "\n");
-          args.push(
-            "-f",
-            "concat",
-            "-safe",
-            "0",
-            "-i",
-            join(temp, "frames.txt"),
-          );
-        }
-        check();
-        const repeat =
-          staticFrame && times.length > 1
-            ? "loop=loop=" + (times.length - 1) + ":size=1:start=0,"
-            : "";
-        if (o.format === "mp4") {
-          if (primary?.hasAudio && !o.mute) args.push("-i", primary.path);
-          args.push("-map", "0:v:0");
-          if (primary?.hasAudio && !o.mute)
-            args.push("-map", "1:a:0", "-c:a", "aac");
-          else args.push("-an");
-          const finalFrameDuration = Math.max(0.001, duration - times.at(-1)!);
-          args.push(
-            "-vf",
-            repeat + "pad=ceil(iw/2)*2:ceil(ih/2)*2:color=black",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "fast",
-            "-crf",
-            "18",
-            "-bf",
-            "0",
-            "-pix_fmt",
-            "yuv420p",
-            "-enc_time_base",
-            "1:1000000",
-            "-fps_mode",
-            "passthrough",
-            "-bsf:v",
-            `setts=duration=${finalFrameDuration.toFixed(9)}/TB`,
-            "-video_track_timescale",
-            "90000",
-            "-t",
-            String(duration),
-            "-movflags",
-            "+faststart",
-            working,
-          );
-          resultWidth = Math.ceil(width / 2) * 2;
-          resultHeight = Math.ceil(height / 2) * 2;
-        } else
-          args.push(
-            "-filter_complex",
-            repeat +
-              "split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer",
-            "-loop",
-            "0",
-            working,
-          );
-        await runEncoder(args, control.children, check, input);
         check();
       } else {
         const out = await renderProject(p, assetResolver(this.store), {
@@ -517,6 +636,7 @@ async function* frameStream(
   maxW: number,
   maxH: number,
   children: Set<ChildProcess>,
+  raw: boolean,
 ) {
   const ratio = Math.min(1, maxW / a.width, maxH / a.height),
     w = Math.max(1, Math.round(a.width * ratio)),
@@ -554,7 +674,7 @@ async function* frameStream(
   const exit = new Promise<number | null>((r) => child.on("close", r));
   const frameBytes = w * h * 4;
   // Pipe chunks can split a frame anywhere. Copy every byte exactly once.
-  const pixels = new Uint8ClampedArray(frameBytes);
+  let pixels = new Uint8ClampedArray(frameBytes);
   let filled = 0;
   try {
     for await (const chunk of child.stdout!) {
@@ -565,9 +685,16 @@ async function* frameStream(
         offset += count;
         filled += count;
         if (filled !== frameBytes) continue;
+        filled = 0;
+        if (raw) {
+          // The timestamp resolver retains the current and next frames.
+          const complete = pixels;
+          pixels = new Uint8ClampedArray(frameBytes);
+          yield complete;
+          continue;
+        }
         const frame = canvas(w, h);
         frame.getContext("2d").putImageData(new ImageData(pixels, w, h), 0, 0);
-        filled = 0;
         yield frame;
       }
     }
@@ -579,7 +706,7 @@ async function* frameStream(
     children.delete(child);
   }
 }
-function runEncoder(
+async function runEncoder(
   args: string[],
   children: Set<ChildProcess>,
   check: () => void,
@@ -604,9 +731,15 @@ function runEncoder(
       else reject(new Error("Encoding failed: " + error));
     });
   });
-  return input
-    ? Promise.all([finished, pipeline(input, child.stdin!)]).then(
-        () => undefined,
-      )
-    : finished;
+  if (!input) return finished;
+  // Wait for the pipe and encoder to close before reusing the output path.
+  const send = pipeline(input, child.stdin!).catch((error) => {
+    child.kill();
+    throw error;
+  });
+  const [encoded, streamed] = await Promise.allSettled([finished, send]);
+  if (streamed.status === "rejected" && streamed.reason?.code !== "EPIPE")
+    throw streamed.reason;
+  if (encoded.status === "rejected") throw encoded.reason;
+  if (streamed.status === "rejected") throw streamed.reason;
 }

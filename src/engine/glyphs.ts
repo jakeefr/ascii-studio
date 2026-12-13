@@ -16,14 +16,9 @@ export type GlyphGrid = {
   background: string;
   cells: GlyphCell[];
 };
-export function drawGlyphs(
-  input: Canvas,
-  mode: string,
-  p: Params,
-  scale: number,
-  time = 0,
-  loop?: Project["animation"],
-): { canvas: Canvas; grid?: GlyphGrid } {
+export const glyphFont = (size: number) =>
+  size + 'px "Geist Mono", "Segoe UI Symbol", monospace';
+export function glyphParams(mode: string, p: Params) {
   const reference = p.renderVersion === "reference";
   if (reference)
     p = {
@@ -39,6 +34,18 @@ export function drawGlyphs(
       shadow: p.hideShadows,
       invert: p.invertToggle,
     };
+  return p;
+}
+export function drawGlyphs(
+  input: Canvas,
+  mode: string,
+  p: Params,
+  scale: number,
+  time = 0,
+  loop?: Project["animation"],
+): { canvas: Canvas; grid?: GlyphGrid } {
+  const reference = p.renderVersion === "reference";
+  p = glyphParams(mode, p);
   const w = input.width,
     h = input.height,
     cellH = Math.max(3, Number(p.cell ?? 9) * scale),
@@ -76,7 +83,7 @@ export function drawGlyphs(
   const rng = random(
     Number(p.seed ?? 42) + (motion ? 0 : Math.floor(time * 12)),
   );
-  x.font = `${cellH}px "Geist Mono", "Segoe UI Symbol", monospace`;
+  x.font = glyphFont(cellH);
   x.textBaseline = "top";
   const at = (sx: number, sy: number) => {
     const i =

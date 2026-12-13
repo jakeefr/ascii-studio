@@ -1513,11 +1513,15 @@ test("create a looping ASCII background, scrub it and open a timed movie export"
   await expect(time).toHaveValue("0");
   await button("Export animation").click();
   await expect(button("Export MP4")).toBeEnabled();
+  const acceleration = page.getByRole("combobox", { name: "Acceleration" });
+  await expect(acceleration).toHaveValue("auto");
+  await acceleration.selectOption("gpu");
   await expect(
     page.getByRole("combobox", { name: "Loop length", exact: true }),
   ).toHaveValue("6");
   await button("GIF").click();
   await expect(button("Export GIF")).toBeEnabled();
+  await expect(acceleration).toHaveValue("gpu");
 });
 
 test("directional character controls persist across reloads and hide in shape mode", async ({
