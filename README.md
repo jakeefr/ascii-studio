@@ -11,7 +11,7 @@
 
 Turn a photo into a print, build an animated ASCII background from scratch, or process a video frame by frame. Edit directly in **Studio**, connect layers in **Flow**, or work with an agent on the same project.
 
-**Try it with Claude, Astra, or another tool-capable model.** [Connect your agent](#connect-your-agent) in T3, T3 Code, or another app that supports local MCP tools. Paste this prompt to try the built-in sample.
+**Try it with Claude, ChatGPT, or another tool-capable model.** [Connect your agent](#connect-your-agent) in T3, T3 Code, or another app that supports local MCP tools. Paste this prompt to try the built-in sample.
 
 > Use ASCII Studio to preview Alpine dusk in Cyanotype, Risograph, and Engraving. Show me all three at the same size. Keep the original and leave my project unchanged.
 
