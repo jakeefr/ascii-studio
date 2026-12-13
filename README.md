@@ -13,7 +13,7 @@ Turn a photo into a print, build an animated ASCII background from scratch, or p
 
 **[Connect your agent](#connect-your-agent)** to ASCII Studio’s local MCP server in T3, T3 Code, or another MCP client. Claude, ChatGPT, and other tool-capable models can preview edits, change effects, export a file, and verify the result.
 
-**[GPU acceleration](#gpu-acceleration)** is automatic for larger exports on supported hardware. The CPU decodes video frame by frame, WebGPU draws compatible ASCII effects, and FFmpeg can use hardware H.264 encoding for MP4. In our [720p video benchmark](#measure-your-machine), WebGPU and NVENC on an RTX 3080 Ti cut export time from 7.88 s to 2.51 s **(3.1× faster)**.
+**[GPU acceleration](#gpu-acceleration)** is automatic for larger exports on supported hardware. The CPU decodes video frame by frame, WebGPU draws compatible ASCII effects, and FFmpeg can use hardware H.264 encoding for MP4. [Compare CPU and GPU export times on your machine](#measure-your-machine).
 
 Try this prompt with the built-in sample.
 
@@ -169,14 +169,7 @@ Agents can pass `acceleration` as `"auto"`, `"gpu"` or `"cpu"` to `export_projec
 
 After `npm run build`, run `npm run benchmark:gpu`. It creates a temporary library, times complete CPU and hardware-preferred MP4 exports, and checks dimensions, timestamps, duration, audio, motion and visual similarity to the CPU output. Check the reported renderer and encoder for fallback. Speed depends on the GPU, CPU, drivers, frame size, character density and time spent moving frames.
 
-On one Windows machine with a Ryzen 9 5900X and an NVIDIA RTX 3080 Ti, both jobs used WebGPU and NVENC in **Prefer GPU** mode. Each time below is the median of three complete 1280 × 720 exports at 24 fps for two seconds (48 frames), including renderer startup and encoding.
-
-| MP4 project | CPU + libx264 | WebGPU + NVENC | Speedup |
-| --- | ---: | ---: | ---: |
-| Aurora background | 5.32 s | 1.61 s | 3.3× |
-| Video with audio → Characters | 7.88 s | 2.51 s | 3.1× |
-
-These are examples from one system under varying load. Auto checks job size and available hardware. It does not benchmark or rank every installed GPU.
+Both projects export 48 frames at 1280 × 720 and 24 fps. The Aurora background tests animation and character rendering. The Characters video adds source decoding and audio. Timings include renderer startup and encoding. Auto checks job size and available hardware. It does not benchmark or rank installed GPUs.
 
 ## Rendering and performance
 
