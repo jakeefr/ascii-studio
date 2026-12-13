@@ -1519,3 +1519,45 @@ test("create a looping ASCII background, scrub it and open a timed movie export"
   await button("GIF").click();
   await expect(button("Export GIF")).toBeEnabled();
 });
+
+test("directional character controls persist across reloads and hide in shape mode", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await expect(page.getByTestId("studio-preview")).toBeVisible({
+    timeout: 30000,
+  });
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  const toggle = page.getByRole("checkbox", { name: "Follow edges" });
+  const set = page.getByRole("textbox", { name: "Edge characters" });
+  await button("Characters").click();
+  await expect(toggle).not.toBeChecked();
+  await expect(set).toHaveCount(0);
+  await toggle.click();
+  await expect(
+    page.getByRole("slider", { name: "Edge threshold" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("slider", { name: "Edge width · cells" }),
+  ).toBeVisible();
+  await set.fill("ABCDE");
+  const changed = page.waitForResponse(
+    (r) =>
+      r.url().endsWith("/commands") &&
+      !!r.request().postData()?.includes("edgeSet"),
+  );
+  await set.press("Enter");
+  expect((await changed).ok()).toBe(true);
+  await page.reload();
+  await expect(set).toHaveValue("ABCDE");
+  await button("ASCII Studio").click();
+  await expect(page.getByTestId("selected-style")).toHaveText("ASCII Studio");
+  await toggle.click();
+  await expect(set).toBeVisible();
+  await page
+    .getByRole("combobox", { name: "Glyph", exact: true })
+    .selectOption("shapes");
+  await expect(toggle).toHaveCount(0);
+  await expect(set).toHaveCount(0);
+});

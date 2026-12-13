@@ -131,6 +131,16 @@ The **Accessibility settings** button in the header offers higher contrast, larg
 | Ctrl or ⌘ + Shift + Z | Redo |
 | `?` | Show shortcuts |
 
+## Follow edges with characters
+
+Choose **Characters** or **ASCII Studio** in character mode. In **Style settings**, enable **Follow edges**. The renderer follows local contours and keeps the brightness ramp in flatter areas. Existing projects start with this option off.
+
+- Lower **Edge threshold** to pick up faint lines. Raise it to suppress texture.
+- Adjust **Edge width** to sample a narrower or wider area around each cell.
+- Set **Edge characters** in the order vertical, rising diagonal, horizontal, falling diagonal, and optional low horizontal. The default is `|/-\_`. With four symbols, the horizontal character also draws low lines.
+
+Choose **Export → JSON** for the full grid of selected characters and colors. For a project with later raster effects, export the character node directly.
+
 ## Rendering and performance
 
 A stopped preview up to 1536 pixels per side and 1.6 megapixels uses the native canvas size. When the project, frame, target and dimensions match, PNG export reuses the rendered pixels. Changing the look, scale or time creates a separate render. The in-memory cache holds up to 48 MB and clears when the server stops.

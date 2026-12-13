@@ -69,12 +69,26 @@ export function Control({
           aria-label={c.label}
           value={String(draft)}
           onChange={(e) => setDraft(e.target.value)}
-          onBlur={() => onChange(draft)}
+          onBlur={(e) => {
+            if (c.key === "edgeSet" && !e.currentTarget.checkValidity()) {
+              setDraft(value);
+              return;
+            }
+            onChange(draft);
+          }}
+          pattern={c.key === "edgeSet" ? ".{4,5}" : undefined}
+          required={c.key === "edgeSet"}
           onKeyDown={(e) => {
             if (e.key === "Enter") e.currentTarget.blur();
           }}
           maxLength={128}
         />
+        {c.key === "edgeSet" && (
+          <small>
+            Use 4 or 5 symbols in order. Vertical, rising, horizontal, falling,
+            then optional low horizontal.
+          </small>
+        )}
       </label>
     );
   return (

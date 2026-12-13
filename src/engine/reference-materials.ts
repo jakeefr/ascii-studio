@@ -12,6 +12,7 @@ import {
   random,
   pixelMap,
 } from "./utils.js";
+import { edgeGlyphs } from "./edge-glyphs.js";
 import { glyphMotion } from "./glyph-motion.js";
 import type { Project } from "../shared/model.js";
 import type { GlyphGrid } from "./glyphs.js";
@@ -94,9 +95,7 @@ const alphabets: Record<string, string> = {
   math: "∑∏∞√∫±×÷",
   katakana: "アイウエオカキクケコサシスセソ",
 };
-function sample(input: Canvas) {
-  const { width: w, height: h } = input,
-    data = input.getContext("2d").getImageData(0, 0, w, h).data;
+function sample(data: Uint8ClampedArray, w: number, h: number) {
   return (x: number, y: number) => {
     const i =
       (Math.round(clamp(y, 0, h - 1)) * w + Math.round(clamp(x, 0, w - 1))) * 4;
@@ -143,10 +142,14 @@ export function referenceMaterial(
   const w = input.width,
     h = input.height,
     n = (key: string, fallback = 0) => Number(p[key] ?? fallback),
-    at = sample(input);
+    pixels = input.getContext("2d").getImageData(0, 0, w, h).data,
+    at = sample(pixels, w, h);
   const motion = loop && glyphMotion(loop, time, w / h);
   if (id === "asciiStudio") {
     const cell = Math.max(3, n("fontSize", 11) * scale),
+      edge = p.edgeToggle && p.asciiGlyphKind !== "shapes"
+        ? edgeGlyphs(pixels, w, h, cell, p)
+        : undefined,
       cw = cell * 0.65,
       cols = Math.ceil(w / cw),
       rows = Math.ceil(h / cell),
@@ -212,6 +215,7 @@ export function referenceMaterial(
         x.globalAlpha = alpha;
         if (p.asciiGlyphKind !== "shapes") {
           const char =
+            edge?.(cx, cy + (m?.offset ?? 0) * h) ??
             chars[
               Math.min(
                 chars.length - 1,

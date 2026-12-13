@@ -23,6 +23,7 @@ export type Control = {
 export function controlIsVisible(c: Control, values: Params) {
   return (
     !c.hidden &&
+    !(values.asciiGlyphKind === "shapes" && c.key.startsWith("edge")) &&
     (!c.version || c.version === values.renderVersion) &&
     (!c.when ||
       ("equals" in c.when
@@ -593,6 +594,29 @@ for (const id of [
     custom.when = { key: "charPreset", equals: "custom" };
   }
 }
+for (const id of ["characters", "asciiStudio"]) {
+  const style = STYLES.find((d) => d.id === id)!;
+  const when = { key: "edgeToggle", equals: true };
+  const controls: Control[] = [
+    {
+      key: "edgeToggle",
+      label: "Follow edges",
+      type: "toggle",
+      default: false,
+    },
+    { ...range("edgeThreshold", "Edge threshold", 30), when },
+    { ...range("edgeWidth", "Edge width · cells", 1, 0.5, 2, 0.1), when },
+    {
+      key: "edgeSet",
+      label: "Edge characters",
+      type: "text",
+      default: "|/-\\_",
+      when,
+    },
+  ];
+  style.controls.push(...controls);
+  for (const c of controls) style.defaults[c.key] = c.default;
+}
 for (const record of REFERENCE_PRESENTATION) {
   const d = STYLES.find((s) => s.id === record.id);
   if (d) {
@@ -893,6 +917,10 @@ export function validateParams(definition: Definition, params: Params): Params {
         [...value].length > 128)
     )
       throw new Error(`${c.label} requires 1–128 characters`);
+    if (key === "edgeSet" && !/^.{4,5}$/u.test(String(value)))
+      throw Error(
+        "Enter 4 or 5 edge characters in order: vertical, rising, horizontal, falling and optional low horizontal.",
+      );
     if (c.type === "toggle" && typeof value !== "boolean")
       throw new Error(`Invalid ${c.label}`);
     out[key] = value;

@@ -1,5 +1,6 @@
 import type { Canvas } from "@napi-rs/canvas";
 import type { Params } from "../shared/catalog.js";
+import { edgeGlyphs } from "./edge-glyphs.js";
 import { glyphMotion } from "./glyph-motion.js";
 import type { Project } from "../shared/model.js";
 import { canvas, clamp, luma, hex, paletteAt, random } from "./utils.js";
@@ -67,6 +68,10 @@ export function drawGlyphs(
     cells: [],
   };
   const chars = [...String(p.chars || " .:-=+*#%@")];
+  const edge =
+    mode === "characters" && p.edgeToggle
+      ? edgeGlyphs(data, w, h, cellH, p)
+      : undefined;
   const motion = loop && glyphMotion(loop, time, w / h);
   const rng = random(
     Number(p.seed ?? 42) + (motion ? 0 : Math.floor(time * 12)),
@@ -124,8 +129,10 @@ export function drawGlyphs(
         }
         char = String.fromCodePoint(0x2800 + bits);
       }
+      const contour = edge?.(cx, cy + shift);
+      if (contour) char = contour;
       if (
-        v < Number(p.shadow ?? 0) / 100 ||
+        (!contour && v < Number(p.shadow ?? 0) / 100) ||
         a < 16 ||
         rng() > Number(p.coverage ?? 100) / 100
       )
