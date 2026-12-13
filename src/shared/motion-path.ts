@@ -1,0 +1,5 @@
+type Point={x:number;y:number};
+export function motionPathSamples(points:Point[],count=15):Point[]{
+ const path=points.length>1?points:[{x:0,y:.5},{x:1,y:.5}],lengths=[0];for(let i=1;i<path.length;i++)lengths.push(lengths.at(-1)!+Math.hypot(path[i].x-path[i-1].x,path[i].y-path[i-1].y));const total=lengths.at(-1)!,samples=Array.from({length:count},(_,i)=>{const distance=total*i/(count-1);let k=1;while(k<path.length-1&&lengths[k]<distance)k++;const t=(distance-lengths[k-1])/Math.max(1e-9,lengths[k]-lengths[k-1]);return{x:path[k-1].x+(path[k].x-path[k-1].x)*t,y:path[k-1].y+(path[k].y-path[k-1].y)*t};}),center={x:samples.reduce((v,p)=>v+p.x,0)/count,y:samples.reduce((v,p)=>v+p.y,0)/count};return samples.map(p=>({x:p.x-center.x,y:p.y-center.y}));
+}
+export const MOTION_PATH_PRESETS:Record<string,Point[]>={Linear:[{x:0,y:.5},{x:1,y:.5}],Diagonal:[{x:.1,y:.1},{x:.9,y:.9}],'S-curve':Array.from({length:25},(_,i)=>({x:.1+i/24*.8,y:.5+Math.sin(i/24*Math.PI*2)*.32})),Curl:Array.from({length:33},(_,i)=>{const t=i/32,a=t*Math.PI*3,r=.04+t*.36;return{x:.5+Math.cos(a)*r,y:.5+Math.sin(a)*r};})};

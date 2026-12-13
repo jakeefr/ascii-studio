@@ -1,0 +1,516 @@
+import {
+  mkdir,
+  writeFile,
+  rename,
+  readFile,
+  rm,
+  readdir,
+} from "node:fs/promises";
+import { join, resolve, sep } from "node:path";
+import { spawn, type ChildProcess } from "node:child_process";
+import { ImageData } from "@napi-rs/canvas";
+import {
+  exportSchema,
+  idSchema,
+  type Project,
+  type ExportOptions,
+  type Job,
+  type Asset,
+} from "../shared/model.js";
+import { renderProject, type AssetResolver } from "../engine/render.js";
+import { exportGlyphs } from "../engine/glyphs.js";
+import { canvas } from "../engine/utils.js";
+import type { StudioStore } from "./store.js";
+import { assetResolver } from "./resolver.js";
+import { outputSettings } from "../shared/output.js";
+import { connectedNodes } from "../shared/source.js";
+import {loadLocalFonts} from '../engine/fonts.js';
+import { attachPngRecipe } from "./png-recipe.js";
+import { encodeRecipe } from "../shared/project.js";
+import {
+  STILL_MAX_EDGE,
+  STILL_MAX_PIXELS,
+  VIDEO_MAX_EDGE,
+  GIF_MAX_EDGE,
+  GIF_MAX_PIXELS,
+} from "../shared/limits.js";
+const mime: Record<string, string> = {
+  png: "image/png",
+  jpeg: "image/jpeg",
+  mp4: "video/mp4",
+  gif: "image/gif",
+  txt: "text/plain",
+  html: "text/html",
+  svg: "image/svg+xml",
+  json: "application/json",
+  md: "text/markdown",
+  project: "application/json",
+};
+export class ExportQueue {
+  private jobs = new Map<string, Job>();
+  private controls = new Map<
+    string,
+    { cancelled: boolean; children: Set<ChildProcess> }
+  >();
+  private tail: Promise<void> = Promise.resolve();
+  constructor(
+    private store: StudioStore,
+    private io: { publish?: (from: string, to: string) => Promise<void> } = {},
+  ) {}
+  async start(project: Project, raw: unknown): Promise<Job> {
+    const options = exportSchema.parse(raw),
+      job: Job = {
+        id: crypto.randomUUID(),
+        projectId: project.id,
+        revision: project.revision,
+        status: "queued",
+        progress: 0,
+        format: options.format,
+        createdAt: new Date().toISOString(),
+      };
+    this.jobs.set(job.id, job);
+    this.controls.set(job.id, { cancelled: false, children: new Set() });
+    await this.persist(job);
+    const p = structuredClone(project);
+    this.tail = this.tail.catch(() => {}).then(() => this.run(job, p, options));
+    return structuredClone(job);
+  }
+  private async persist(j: Job) {
+    await this.store.atomic(join(this.store.data, "jobs", j.id + ".json"), j);
+  }
+  async get(id: string): Promise<Job> {
+    idSchema.parse(id);
+    if (this.jobs.has(id)) return structuredClone(this.jobs.get(id)!);
+    const j: Job = JSON.parse(
+      await readFile(join(this.store.data, "jobs", id + ".json"), "utf8"),
+    );
+    if (["running", "queued"].includes(j.status)) {
+      j.status = "failed";
+      j.error = "Export interrupted when the service stopped. Run it again.";
+    }
+    return j;
+  }
+  cancel(id: string) {
+    const job = this.jobs.get(id),
+      control = this.controls.get(id);
+    if (!job) throw new Error("Unknown or inactive job");
+    if (job.status === "complete" || job.status === "failed")
+      return structuredClone(job);
+    if (control) {
+      control.cancelled = true;
+      for (const child of control.children) child.kill();
+    }
+    job.status = "cancelled";
+    delete job.result;
+    void this.persist(job).catch(() => {});
+    return structuredClone(job);
+  }
+  async list(): Promise<Job[]> {
+    const files = await readdir(join(this.store.data, "jobs"));
+    return (
+      await Promise.all(
+        files
+          .filter((f) => f.endsWith(".json"))
+          .map((f) => this.get(f.slice(0, -5))),
+      )
+    ).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+  async wait(id: string): Promise<Job> {
+    for (let i = 0; i < 2400; i++) {
+      const j = await this.get(id);
+      if (["complete", "failed", "cancelled"].includes(j.status)) return j;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    throw new Error("Export is still running");
+  }
+  private async run(job: Job, p: Project, o: ExportOptions) {
+    let publishedPath: string | undefined;
+    const control = this.controls.get(job.id)!;
+    const temp = resolve(this.store.data, "temp", job.id),
+      tempRoot = resolve(this.store.data, "temp");
+    if (!temp.startsWith(tempRoot + sep))
+      throw new Error("Invalid temporary export path");
+    const check = () => {
+      if (control.cancelled) throw new Error("Export cancelled");
+    };
+    try {
+      check();
+      await loadLocalFonts(this.store.root);
+      job.status = "running";
+      await this.persist(job);
+      await mkdir(temp, { recursive: true });
+      const native = outputSettings(p, o.targetNode);
+      const sourceScale = o.layoutId
+        ? Math.min(o.scale, 4096 / Math.max(native.width, native.height))
+        : o.scale;
+      const width = Math.round(native.width * sourceScale),
+        height = Math.round(native.height * sourceScale);
+      const edge = ["mp4", "gif"].includes(o.format)
+        ? VIDEO_MAX_EDGE
+        : STILL_MAX_EDGE;
+      if (
+        width < 16 ||
+        height < 16 ||
+        width > edge ||
+        height > edge ||
+        (o.format !== "project" && width * height > STILL_MAX_PIXELS)
+      )
+        throw new Error(
+          `Export dimensions must be 16–${edge} pixels and fit the local 64 megapixel memory budget. Choose a smaller scale.`,
+        );
+      const ext =
+        o.format === "project"
+          ? "form.json"
+          : o.format === "jpeg"
+            ? "jpg"
+            : o.format;
+      const name = `${p.name.replace(/[^\p{L}\p{N}_-]+/gu, "-").slice(0, 50) || "study"}-r${p.revision}-${job.id.slice(0, 6)}.${ext}`;
+      const working = join(temp, "render." + ext);
+      let resultWidth = width,
+        resultHeight = height;
+      if (o.format === "project") {
+        await writeFile(working, JSON.stringify(await this.store.portable(p)));
+      } else if (["mp4", "gif"].includes(o.format)) {
+        if (
+          o.format === "gif" &&
+          (width > GIF_MAX_EDGE ||
+            height > GIF_MAX_EDGE ||
+            width * height > GIF_MAX_PIXELS)
+        )
+          throw new Error(
+            "GIF exports are limited to 2048px and 4 megapixels. Choose a smaller scale.",
+          );
+        const ids = [
+            ...new Set(
+              connectedNodes(p, o.targetNode || p.outputId)
+                .filter((n) => n.type === "source" && n.assetId)
+                .map((n) => n.assetId!),
+            ),
+          ],
+          sources = await Promise.all(ids.map((id) => this.store.getAsset(id)));
+        const primary =
+          sources.find((a) => a.id === p.primaryVideoId) ||
+          sources.find((a) => a.kind === "video");
+        const duration =
+          o.duration || primary?.duration || p.animation.duration;
+        if (duration > 300 || (o.format === "gif" && duration > 15))
+          throw new Error(
+            o.format === "gif"
+              ? "GIF loops must be at most 15 seconds."
+              : "Video export is limited to five minutes.",
+          );
+        const fps = o.fps || primary?.fps || p.animation.fps;
+        let times: number[];
+        if (primary?.timestamps?.length && !o.fps) {
+          const start = primary.timestamps[0];
+          times = primary.timestamps
+            .map((t) => t - start)
+            .filter((t) => t < duration - 0.00001);
+        } else
+          times = Array.from(
+            { length: Math.ceil(duration * fps) },
+            (_, i) => i / fps,
+          );
+        if (
+          !times.length ||
+          times.length > 18000 ||
+          width * height * times.length > 12e9
+        )
+          throw new Error(
+            "This export exceeds the local frame budget. Reduce resolution or duration.",
+          );
+        const streams = new Map<string, ReturnType<typeof frameStream>>();
+        for (const a of sources)
+          if (a.kind === "video")
+            streams.set(a.id, frameStream(a, width, height, control.children));
+        const still = assetResolver(this.store);
+        const state = new Map<
+          string,
+          { index: number; current: any; next?: IteratorResult<any> }
+        >();
+        const resolver: AssetResolver = async (id, time) => {
+          const stream = streams.get(id);
+          if (!stream) return still(id, time);
+          const a = sources.find((a) => a.id === id)!;
+          let s = state.get(id);
+          if (!s) {
+            s = { index: -1, current: null, next: await stream.next() };
+            state.set(id, s);
+          }
+          const stamps = a.timestamps || [];
+          const at = (index: number) =>
+            (stamps[index] ?? index / (a.fps || 24)) - (stamps[0] || 0);
+          while (
+            s.next &&
+            !s.next.done &&
+            (s.index < 0 || at(s.index + 1) <= time + 0.000001)
+          ) {
+            s.current = s.next.value;
+            s.index++;
+            s.next = await stream.next();
+          }
+          if (!s.current) throw new Error("Video decoder returned no frames");
+          return s.current;
+        };
+        const manifest: string[] = [];
+        for (let i = 0; i < times.length; i++) {
+          check();
+          const out = await renderProject(p, resolver, {
+            width,
+            height,
+            time: times[i],
+            targetNode: o.targetNode,
+          });
+          const file = `frame-${String(i).padStart(6, "0")}.png`;
+          await writeFile(join(temp, file), out.canvas.toBuffer("image/png"));
+          const d =
+            i < times.length - 1
+              ? times[i + 1] - times[i]
+              : Math.max(0.001, duration - times[i]);
+          manifest.push(
+            `file '${file}'`,
+            "option framerate 1000000",
+            `duration ${d.toFixed(9)}`,
+          );
+          job.progress = Math.round(((i + 1) / times.length) * 88);
+          if (i % 10 === 0) await this.persist(job);
+        }
+        for (const stream of streams.values()) await stream.return(undefined);
+        for (const child of control.children) child.kill();
+        control.children.clear();
+        await writeFile(join(temp, "frames.txt"), manifest.join("\n") + "\n");
+        check();
+        let args = [
+          "-v",
+          "error",
+          "-y",
+          "-f",
+          "concat",
+          "-safe",
+          "0",
+          "-i",
+          join(temp, "frames.txt"),
+        ];
+        if (o.format === "mp4") {
+          if (primary?.hasAudio && !o.mute) args.push("-i", primary.path);
+          args.push("-map", "0:v:0");
+          if (primary?.hasAudio && !o.mute)
+            args.push("-map", "1:a:0", "-c:a", "aac");
+          else args.push("-an");
+          const finalFrameDuration = Math.max(0.001, duration - times.at(-1)!);
+          args.push(
+            "-vf",
+            "pad=ceil(iw/2)*2:ceil(ih/2)*2:color=black",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "fast",
+            "-crf",
+            "18",
+            "-bf",
+            "0",
+            "-pix_fmt",
+            "yuv420p",
+            "-enc_time_base",
+            "1:1000000",
+            "-fps_mode",
+            "passthrough",
+            "-bsf:v",
+            `setts=duration=${finalFrameDuration.toFixed(9)}/TB`,
+            "-video_track_timescale",
+            "90000",
+            "-t",
+            String(duration),
+            "-movflags",
+            "+faststart",
+            working,
+          );
+          resultWidth = Math.ceil(width / 2) * 2;
+          resultHeight = Math.ceil(height / 2) * 2;
+        } else
+          args.push(
+            "-filter_complex",
+            "split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer",
+            "-loop",
+            "0",
+            working,
+          );
+        await runEncoder(args, control.children, check);
+        check();
+      } else {
+        const out = await renderProject(p, assetResolver(this.store), {
+          width,
+          height,
+          time: o.time,
+          targetNode: o.targetNode,
+          layoutId: o.layoutId,
+          layoutScale: o.scale,
+        });
+        resultWidth = out.canvas.width;
+        resultHeight = out.canvas.height;
+        check();
+        if (o.format === "png") {
+          const png = out.canvas.toBuffer("image/png");
+          await writeFile(
+            working,
+            o.includeRecipe === false
+              ? png
+              : attachPngRecipe(png, encodeRecipe(p)),
+          );
+        } else if (o.format === "jpeg") {
+          const matte = canvas(resultWidth, resultHeight),
+            x = matte.getContext("2d");
+          x.fillStyle = o.matte || "#080808";
+          x.fillRect(0, 0, resultWidth, resultHeight);
+          x.drawImage(out.canvas, 0, 0);
+          await writeFile(
+            working,
+            matte.toBuffer("image/jpeg", o.jpegQuality ?? 92),
+          );
+        } else {
+          if (!out.grid)
+            throw new Error(
+              "Character export requires an eligible glyph output: remove raster effects, text, crop and compositions, or explicitly export the glyph node.",
+            );
+          await writeFile(
+            working,
+            exportGlyphs(
+              out.grid,
+              o.format,
+              {
+                projectId: p.id,
+                revision: p.revision,
+                nodeId: o.targetNode || p.outputId,
+                time: o.time,
+              },
+              o.glyphs,
+            ),
+          );
+        }
+      }
+      check();
+      const folder = join(this.store.outputs, p.id);
+      await mkdir(folder, { recursive: true });
+      const final = join(folder, name);
+      await (this.io.publish || rename)(working, final);
+      publishedPath = final;
+      check();
+      job.result = {
+        path: final,
+        url: `/outputs/${p.id}/${encodeURIComponent(name)}`,
+        mime: mime[o.format],
+        width: resultWidth,
+        height: resultHeight,
+      };
+      job.status = "complete";
+      job.progress = 100;
+      await this.persist(job);
+    } catch (e) {
+      job.status = control.cancelled ? "cancelled" : "failed";
+      job.error = control.cancelled ? undefined : (e as Error).message;
+      delete job.result;
+      await this.persist(job);
+    } finally {
+      if (job.status !== "complete" && publishedPath)
+        await rm(publishedPath, { force: true }).catch(() => {});
+      for (const child of control.children) child.kill();
+      await rm(temp, { recursive: true, force: true }).catch(() => {});
+      this.controls.delete(job.id);
+    }
+  }
+}
+async function* frameStream(
+  a: Asset,
+  maxW: number,
+  maxH: number,
+  children: Set<ChildProcess>,
+) {
+  const ratio = Math.min(1, maxW / a.width, maxH / a.height),
+    w = Math.max(1, Math.round(a.width * ratio)),
+    h = Math.max(1, Math.round(a.height * ratio));
+  const child = spawn(
+    process.env.FORM_FFMPEG || "ffmpeg",
+    [
+      "-v",
+      "error",
+      "-i",
+      a.path,
+      "-an",
+      "-vf",
+      `scale=${w}:${h}`,
+      "-fps_mode",
+      "passthrough",
+      "-f",
+      "rawvideo",
+      "-pix_fmt",
+      "rgba",
+      "pipe:1",
+    ],
+    { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] },
+  );
+  children.add(child);
+  let error = "";
+  child.stderr!.on(
+    "data",
+    (d) => (error = (error + d.toString()).slice(-4000)),
+  );
+  let spawnError: Error | undefined;
+  child.on("error", (e) => {
+    spawnError = e;
+  });
+  const exit = new Promise<number | null>((r) => child.on("exit", r));
+  let buffer = Buffer.alloc(0);
+  const frameBytes = w * h * 4;
+  try {
+    for await (const chunk of child.stdout!) {
+      buffer = Buffer.concat([buffer, Buffer.from(chunk)]);
+      while (buffer.length >= frameBytes) {
+        const frame = canvas(w, h);
+        frame
+          .getContext("2d")
+          .putImageData(
+            new ImageData(
+              new Uint8ClampedArray(buffer.subarray(0, frameBytes)),
+              w,
+              h,
+            ),
+            0,
+            0,
+          );
+        buffer = buffer.subarray(frameBytes);
+        yield frame;
+      }
+    }
+    const code = await exit;
+    if (spawnError) throw spawnError;
+    if (code !== 0) throw new Error("Video decode failed: " + error);
+  } finally {
+    child.kill();
+    children.delete(child);
+  }
+}
+function runEncoder(
+  args: string[],
+  children: Set<ChildProcess>,
+  check: () => void,
+) {
+  return new Promise<void>((resolve, reject) => {
+    check();
+    const child = spawn(process.env.FORM_FFMPEG || "ffmpeg", args, {
+      windowsHide: true,
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+    children.add(child);
+    let error = "";
+    child.stderr!.on(
+      "data",
+      (d) => (error = (error + d.toString()).slice(-4000)),
+    );
+    child.on("error", reject);
+    child.on("exit", (code) => {
+      children.delete(child);
+      if (code === 0) resolve();
+      else reject(new Error("Encoding failed: " + error));
+    });
+  });
+}
