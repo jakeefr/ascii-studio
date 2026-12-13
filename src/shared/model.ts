@@ -424,6 +424,9 @@ export const exportSchema = z
       .describe(
         "MP4/GIF: auto selects hardware for larger jobs, gpu prefers hardware even for short clips, cpu uses software only.",
       ),
+    resolution: z.literal("1080p").optional().describe(
+      "MP4, GIF, PNG or JPEG. Fit the artwork inside 1920 × 1080 (portrait 1080 × 1920) with centered padding. Omit scale.",
+    ),
     scale: z.number().min(0.1).max(4).default(1),
     time: z.number().min(0).max(36000).default(0),
     mute: z.boolean().default(false),
@@ -441,6 +444,12 @@ export const exportSchema = z
   })
   .strict()
   .superRefine((value, ctx) => {
+    if (value.resolution && (value.scale !== 1 || value.layoutId ||
+      !["mp4", "gif", "png", "jpeg"].includes(value.format)))
+      ctx.addIssue({
+        code: "custom",
+        message: "1080p requires MP4, GIF, PNG or JPEG without a custom scale or layout.",
+      });
     if (value.acceleration && !["mp4", "gif"].includes(value.format))
       ctx.addIssue({
         code: "custom",

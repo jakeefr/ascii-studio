@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import type { StudioState } from "./state.js";
 import { api, fileBase64 } from "./api.js";
-import { outputSettings } from "../shared/output.js";
+import { fullHdFrame, outputSettings } from "../shared/output.js";
 import type { Job, Project, PublicAsset } from "../shared/model.js";
 import { PreviewImage, DisconnectedPreview } from "./PreviewImage.js";
 import { isRender } from "../shared/explore.js";
@@ -77,6 +77,7 @@ export function ExportDialog({
 }) {
   const [format, setFormat] = useState<string>(initialFormat),
     [scale, setScale] = useState(1),
+    [useFullHd, setUseFullHd] = useState(false),
     [mute, setMute] = useState(false),
     [duration, setDuration] = useState(s.project!.animation.duration),
     [fps, setFps] = useState("source"),
@@ -93,6 +94,13 @@ export function ExportDialog({
     [error, setError] = useState("");
   const [working, setWorking] = useState(false);
   const p = s.project!;
+  const native = outputSettings(p);
+  const supportsFullHd = ["mp4", "gif", "png", "jpeg"].includes(format);
+  const hd = supportsFullHd && useFullHd ? fullHdFrame(native) : undefined;
+  const dimension = (size: number) => {
+    const pixels = Math.round(size * scale);
+    return format === "mp4" ? Math.ceil(pixels / 2) * 2 : pixels;
+  };
   const disconnected = format !== "project" && !hasPreviewInput(p);
   const activeVideo = connectedNodes(p).some((n) =>
     s.assets.some((a) => a.id === n.assetId && a.kind === "video"),
@@ -131,7 +139,7 @@ export function ExportDialog({
         await api(`/projects/${p.id}/export`, {
           format,
           time: s.previewTime,
-          scale,
+          ...(hd ? { resolution: "1080p" } : { scale }),
           mute,
           ...(format === "png" ? { includeRecipe } : {}),
           ...(format === "jpeg" ? { jpegQuality, matte } : {}),
@@ -211,21 +219,49 @@ export function ExportDialog({
           {[0.25, 0.5, 1, 2, 3, 4].map((n) => (
             <button
               disabled={!!busy}
-              className={scale === n ? "active" : ""}
+              className={!hd && scale === n ? "active" : ""}
+              aria-pressed={!hd && scale === n}
               key={n}
               onClick={() => {
+                setUseFullHd(false);
                 setScale(n);
                 setJob(undefined);
+                setError("");
               }}
             >
               {n}×
             </button>
           ))}
-          <code>
-            {Math.round(outputSettings(p).width * scale)} ×{" "}
-            {Math.round(outputSettings(p).height * scale)} px
+          {supportsFullHd && (
+            <button
+              disabled={!!busy}
+              className={hd ? "active" : ""}
+              aria-pressed={!!hd}
+              onClick={() => {
+                setUseFullHd(true);
+                setJob(undefined);
+                setError("");
+              }}
+            >
+              1080p
+            </button>
+          )}
+          <code aria-live="polite">
+            {hd?.width ?? dimension(native.width)} ×{" "}
+            {hd?.height ?? dimension(native.height)} px
           </code>
         </div>
+        {hd?.padded && (
+          <p className="fine-print">
+            The artwork stays centered with{" "}
+            {format === "png"
+              ? "transparent"
+              : format === "jpeg"
+                ? "matte"
+                : "black"}{" "}
+            margins to preserve its aspect ratio.
+          </p>
+        )}
         {format === "png" && (
           <label className="toggle-line">
             <span>Embed editable look recipe</span>

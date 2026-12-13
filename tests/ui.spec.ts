@@ -1513,6 +1513,9 @@ test("create a looping ASCII background, scrub it and open a timed movie export"
   await expect(time).toHaveValue("0");
   await button("Export animation").click();
   await expect(button("Export MP4")).toBeEnabled();
+  await button("1080p").click();
+  await expect(button("1080p")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByText("1920 × 1080 px", { exact: true })).toBeVisible();
   const acceleration = page.getByRole("combobox", { name: "Acceleration" });
   await expect(acceleration).toHaveValue("auto");
   await acceleration.selectOption("gpu");
@@ -1522,6 +1525,10 @@ test("create a looping ASCII background, scrub it and open a timed movie export"
   await button("GIF").click();
   await expect(button("Export GIF")).toBeEnabled();
   await expect(acceleration).toHaveValue("gpu");
+  await expect(button("1080p")).toHaveAttribute("aria-pressed", "true");
+  await button("1×").click();
+  await expect(button("1080p")).toHaveAttribute("aria-pressed", "false");
+  await expect(page.getByText("1280 × 720 px", { exact: true })).toBeVisible();
 });
 
 test("directional character controls persist across reloads and hide in shape mode", async ({

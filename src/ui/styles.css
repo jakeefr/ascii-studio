@@ -2391,6 +2391,7 @@ img {
 }
 .scale-options {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
 }
@@ -2398,6 +2399,7 @@ img {
   padding: 7px 11px;
 }
 .scale-options code {
+  white-space: nowrap;
   font-size: 9px;
   color: #9a9a9a;
   margin-left: auto;

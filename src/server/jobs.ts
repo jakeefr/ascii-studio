@@ -32,7 +32,7 @@ import { canvas } from "../engine/utils.js";
 import type { RenderPool } from "./render-pool.js";
 import type { StudioStore } from "./store.js";
 import { assetResolver } from "./resolver.js";
-import { outputSettings } from "../shared/output.js";
+import { fullHdFrame, outputSettings } from "../shared/output.js";
 import { connectedNodes } from "../shared/source.js";
 import { loadLocalFonts } from "../engine/fonts.js";
 import { attachPngRecipe } from "./png-recipe.js";
@@ -156,8 +156,9 @@ export class ExportQueue {
       const sourceScale = o.layoutId
         ? Math.min(o.scale, 4096 / Math.max(native.width, native.height))
         : o.scale;
-      const width = Math.round(native.width * sourceScale),
-        height = Math.round(native.height * sourceScale);
+      const hd = o.resolution === "1080p" ? fullHdFrame(native) : undefined;
+      const width = hd?.contentWidth ?? Math.round(native.width * sourceScale),
+        height = hd?.contentHeight ?? Math.round(native.height * sourceScale);
       const edge = ["mp4", "gif"].includes(o.format)
         ? VIDEO_MAX_EDGE
         : STILL_MAX_EDGE;
@@ -179,8 +180,8 @@ export class ExportQueue {
             : o.format;
       const name = `${p.name.replace(/[^\p{L}\p{N}_-]+/gu, "-").slice(0, 50) || "study"}-r${p.revision}-${job.id.slice(0, 6)}.${ext}`;
       const working = join(temp, "render." + ext);
-      let resultWidth = width,
-        resultHeight = height;
+      let resultWidth = hd?.width ?? width,
+        resultHeight = hd?.height ?? height;
       const renderPng = async (time: number) => {
         const options = { width, height, time, targetNode: o.targetNode };
         if (this.io.renderer && width * height <= 16_000_000)
@@ -201,7 +202,7 @@ export class ExportQueue {
             : attachPngRecipe(png, encodeRecipe(p)),
         );
       };
-      if (o.format === "png" && !o.layoutId) {
+      if (o.format === "png" && !o.layoutId && !hd?.padded) {
         await savePng(await renderPng(o.time));
       } else if (o.format === "project") {
         await writeFile(working, JSON.stringify(await this.store.portable(p)));
@@ -249,7 +250,7 @@ export class ExportQueue {
         if (
           !times.length ||
           times.length > 18000 ||
-          width * height * times.length > 12e9
+          resultWidth * resultHeight * times.length > 12e9
         )
           throw new Error(
             "This export exceeds the local frame budget. Reduce resolution or duration.",
@@ -494,6 +495,9 @@ export class ExportQueue {
               staticFrame && times.length > 1
                 ? "loop=loop=" + (times.length - 1) + ":size=1:start=0,"
                 : "";
+            const padding = hd?.padded
+              ? `pad=${hd.width}:${hd.height}:${hd.x}:${hd.y}:color=black`
+              : "";
             if (o.format === "mp4") {
               if (primary?.hasAudio && !o.mute) args.push("-i", primary.path);
               args.push("-map", "0:v:0");
@@ -507,7 +511,7 @@ export class ExportQueue {
               args.push(
                 "-vf",
                 repeat +
-                  "pad=ceil(iw/2)*2:ceil(ih/2)*2:color=black" +
+                  (padding || "pad=ceil(iw/2)*2:ceil(ih/2)*2:color=black") +
                   (encoder.upload ?? ""),
                 ...videoCodec(encoder),
                 "-enc_time_base",
@@ -524,12 +528,13 @@ export class ExportQueue {
                 "+faststart",
                 working,
               );
-              resultWidth = Math.ceil(width / 2) * 2;
-              resultHeight = Math.ceil(height / 2) * 2;
+              resultWidth = Math.ceil(resultWidth / 2) * 2;
+              resultHeight = Math.ceil(resultHeight / 2) * 2;
             } else
               args.push(
                 "-filter_complex",
                 repeat +
+                  (padding ? padding + "," : "") +
                   "split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer",
                 "-loop",
                 "0",
@@ -564,17 +569,22 @@ export class ExportQueue {
           layoutId: o.layoutId,
           layoutScale: o.scale,
         });
-        resultWidth = out.canvas.width;
-        resultHeight = out.canvas.height;
+        resultWidth = hd?.width ?? out.canvas.width;
+        resultHeight = hd?.height ?? out.canvas.height;
         check();
         if (o.format === "png") {
-          await savePng(out.canvas.toBuffer("image/png"));
+          const frame = hd?.padded
+            ? canvas(resultWidth, resultHeight)
+            : out.canvas;
+          if (hd?.padded)
+            frame.getContext("2d").drawImage(out.canvas, hd.x, hd.y);
+          await savePng(frame.toBuffer("image/png"));
         } else if (o.format === "jpeg") {
           const matte = canvas(resultWidth, resultHeight),
             x = matte.getContext("2d");
           x.fillStyle = o.matte || "#080808";
           x.fillRect(0, 0, resultWidth, resultHeight);
-          x.drawImage(out.canvas, 0, 0);
+          x.drawImage(out.canvas, hd?.x ?? 0, hd?.y ?? 0);
           await writeFile(
             working,
             matte.toBuffer("image/jpeg", o.jpegQuality ?? 92),

@@ -13,7 +13,7 @@ Turn a photo into a print, build an animated ASCII background from scratch, or p
 
 **[Connect your agent](#connect-your-agent)** to ASCII Studio’s local MCP server in T3, T3 Code, or another MCP client. Claude, ChatGPT, and other tool-capable models can preview edits, change effects, export a file, and verify the result.
 
-**[GPU acceleration](#gpu-acceleration)** is automatic for larger exports on supported hardware. The CPU decodes video frame by frame, WebGPU draws compatible ASCII effects, and FFmpeg can use hardware H.264 encoding for MP4. [Compare CPU and GPU export times on your machine](#measure-your-machine).
+**[Export in 1080p](#export-in-1080p)** with [automatic GPU acceleration](#gpu-acceleration) for larger projects. The CPU decodes video frame by frame, WebGPU draws compatible ASCII effects, and FFmpeg can use hardware H.264 encoding for MP4. [Compare CPU and GPU export times on your machine](#measure-your-machine).
 
 Try this prompt with the built-in sample.
 
@@ -145,6 +145,14 @@ Choose **Characters** or **ASCII Studio** in character mode. In **Style settings
 
 Choose **Export → JSON** for the full grid of selected characters and colors. For a project with later raster effects, export the character node directly.
 
+## Export in 1080p
+
+Choose **Export → MP4, GIF, PNG or JPEG → 1080p**. Landscape projects export at **1920 × 1080** and portrait projects at **1080 × 1920**. The studio renders at the new size and leaves your project unchanged.
+
+Artwork with a different aspect ratio stays centered and uncropped. Margins are transparent for PNG, use your matte color for JPEG, and are black for MP4 and GIF. Choose **1×** to keep the original canvas dimensions.
+
+For MCP, pass `"resolution": "1080p"` to `export_project` and omit `scale`.
+
 ## GPU acceleration
 
 In **Export**, choose **MP4** or **GIF** and look for **Acceleration**. The export dialog shows the renderer, the GPU vendor and architecture when available, and the encoder that handled your file.
@@ -163,13 +171,32 @@ In **Export**, choose **MP4** or **GIF** and look for **Acceleration**. The expo
 
 Agents can pass `acceleration` as `"auto"`, `"gpu"` or `"cpu"` to `export_project` and read the actual renderer and encoder from `get_job`. Try this prompt.
 
-> Export this clip as MP4 with Prefer GPU. Keep the source audio and frame rate. Wait for completion, then tell me which renderer and encoder ran and where you saved the file.
+> Export this clip as a 1080p MP4 with Prefer GPU. Keep the source audio and frame rate. Verify the dimensions, then tell me which renderer and encoder ran and where you saved the file.
+
+### Full 1080p exports in ASCII Studio
+
+These are median times from three runs per mode on one machine. Each MP4 contains 48 frames at 1920 × 1080 and 24 fps. The timer includes renderer startup, drawing every frame, encoding and saving the file. The video test also includes decoding and audio.
+
+| Project | CPU only | WebGPU + hardware H.264 | Speedup |
+| --- | ---: | ---: | ---: |
+| Aurora background | 3.28 s | 1.95 s | 1.7× |
+| Video with audio → Characters | 14.35 s | 4.49 s | 3.2× |
+
+### H.264 encoding across GPUs
+
+This comparison isolates one part of an MP4 export. [Tom’s Hardware](https://www.tomshardware.com/news/amd-intel-nvidia-video-encoding-performance-quality-tested) measured FFmpeg encoding speed using the same 1080p clip at 6 Mbps. These figures exclude ASCII rendering and cannot predict full export times.
+
+![1080p H.264 encoding speeds in frames per second. RTX 4090 491, RX 7900 XTX 427, RTX 3090 425, Arc A770 395, RX 5700 XT 376, GTX 1650 351, RX 6900 XT 325, UHD 770 159.](docs/h264-encoding.svg)
 
 ### Measure your machine
 
-After `npm run build`, run `npm run benchmark:gpu`. It creates a temporary library, times complete CPU and hardware-preferred MP4 exports, and checks dimensions, timestamps, duration, audio, motion and visual similarity to the CPU output. Check the reported renderer and encoder for fallback. Speed depends on the GPU, CPU, drivers, frame size, character density and time spent moving frames.
+After `npm run build`, reproduce the 1080p comparison locally.
 
-Both projects export 48 frames at 1280 × 720 and 24 fps. The Aurora background tests animation and character rendering. The Characters video adds source decoding and audio. Timings include renderer startup and encoding. Auto checks job size and available hardware. It does not benchmark or rank installed GPUs.
+```sh
+npm run benchmark:gpu -- --1080p --runs=3
+```
+
+For a quick 720p check, run `npm run benchmark:gpu`. Both commands use generated media in a temporary library and verify dimensions, timestamps, duration, audio, motion and visual similarity to CPU output. The report shows which renderer and encoder ran, omits the adapter name and stays local. Auto checks job size and hardware availability. It does not rank installed GPUs.
 
 ## Rendering and performance
 

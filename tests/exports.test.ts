@@ -6,6 +6,8 @@ import { createCanvas, loadImage } from "@napi-rs/canvas";
 import { StudioStore } from "../src/server/store.js";
 import { ExportQueue } from "../src/server/jobs.js";
 import { execFileAsync, probeVideo } from "../src/server/media.js";
+import { exportSchema } from "../src/shared/model.js";
+import { fullHdFrame } from "../src/shared/output.js";
 async function setup() {
   const root = await mkdtemp(join(tmpdir(), "form-export-"));
   const store = await new StudioStore(root).init();
@@ -21,6 +23,89 @@ async function setup() {
   return { root, store, p };
 }
 describe("verified exports", () => {
+  it("fits Full HD to the project orientation and rejects conflicting export options", () => {
+    expect(fullHdFrame({ width: 1280, height: 720 })).toMatchObject({
+      width: 1920,
+      height: 1080,
+      padded: false,
+    });
+    expect(fullHdFrame({ width: 720, height: 1280 })).toMatchObject({
+      width: 1080,
+      height: 1920,
+      padded: false,
+    });
+    expect(fullHdFrame({ width: 1200, height: 1200 })).toMatchObject({
+      contentWidth: 1080,
+      contentHeight: 1080,
+      x: 420,
+      y: 0,
+    });
+    for (const options of [
+      { format: "mp4", scale: 2 },
+      { format: "txt" },
+      { format: "project" },
+    ])
+      expect(
+        exportSchema.safeParse({ ...options, resolution: "1080p" }).success,
+      ).toBe(false);
+  });
+
+  it("writes centered Full HD files without changing the project", async () => {
+    const { store, p } = await setup();
+    const queue = new ExportQueue(store);
+    p.nodes[1].enabled = false;
+    for (const format of ["png", "jpeg", "mp4", "gif"]) {
+      const movie = format === "mp4" || format === "gif";
+      const job = await queue.wait(
+        (
+          await queue.start(p, {
+            format,
+            resolution: "1080p",
+            ...(movie ? { acceleration: "cpu", duration: 1, fps: 2 } : {}),
+          })
+        ).id,
+      );
+      expect(job.status, job.error).toBe("complete");
+      expect(job.result).toMatchObject({ width: 1920, height: 1080 });
+      if (movie) {
+        expect(await probeVideo(job.result!.path)).toMatchObject({
+          width: 1920,
+          height: 1080,
+        });
+      } else {
+        const file = await loadImage(job.result!.path);
+        expect([file.width, file.height]).toEqual([1920, 1080]);
+        const ctx = createCanvas(1920, 1080).getContext("2d");
+        ctx.drawImage(file, 0, 0);
+        const pixel = (x: number) => ctx.getImageData(x, 540, 1, 1).data;
+        expect(pixel(50)[0]).toBeLessThan(20);
+        expect(pixel(1870)[0]).toBeLessThan(20);
+        expect(pixel(960)[0]).toBeGreaterThan(100);
+        if (format === "png") expect(pixel(50)[3]).toBe(0);
+      }
+    }
+    expect([p.width, p.height]).toEqual([96, 64]);
+    const portrait = await store.create(undefined, "Portrait", "wave");
+    portrait.width = 720;
+    portrait.height = 1280;
+    const job = await queue.wait(
+      (
+        await queue.start(portrait, {
+          format: "mp4",
+          resolution: "1080p",
+          acceleration: "cpu",
+          duration: 1,
+          fps: 2,
+        })
+      ).id,
+    );
+    expect(job.status, job.error).toBe("complete");
+    expect(await probeVideo(job.result!.path)).toMatchObject({
+      width: 1080,
+      height: 1920,
+    });
+  }, 90000);
+
   it("takes cadence and audio only from videos connected to the chosen output", async () => {
     const { root, store } = await setup(),
       a = join(root, "inactive.mp4"),

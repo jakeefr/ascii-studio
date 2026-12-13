@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 562" width="1000" height="562" role="img" aria-labelledby="title desc">
+  <title id="title">1080p H.264 encoding speed by GPU</title>
+  <desc id="desc">Tom’s Hardware FFmpeg test at 6 Mbps, in frames per second. NVIDIA RTX 4090 491, AMD RX 7900 XTX 427, NVIDIA RTX 3090 425, Intel Arc A770 395, AMD RX 5700 XT 376, NVIDIA GTX 1650 351, AMD RX 6900 XT 325, Intel UHD 770 159. Excludes ASCII rendering.</desc>
+  <rect width="1000" height="562" rx="16" fill="#111415"/>
+  <g font-family="Geist,Segoe UI,Arial,sans-serif" fill="#efefef">
+    <text x="36" y="54" font-size="30" font-weight="600" letter-spacing="-.6">1080p H.264 encoding</text>
+    <text x="36" y="86" fill="#a9acb5" font-size="18">FFmpeg at 6 Mbps · Encoding only</text>
+    <text x="962" y="55" text-anchor="end" fill="#ccfa78" font-family="Geist Mono,Consolas,monospace" font-size="17" letter-spacing="1.2">FRAMES PER SECOND</text>
+    <path stroke="#303237" d="M36 112H964 M36 492H964"/>
+    <g stroke="#303636" stroke-dasharray="3 6">
+      <path d="M264 128V469 M388 128V469 M512 128V469 M636 128V469 M760 128V469 M884 128V469"/>
+    </g>
+    <g transform="translate(0 151)">
+      <text x="36" y="7" font-size="20" font-weight="500">NVIDIA RTX 4090</text>
+      <rect x="264" y="-8" width="608.84" height="16" rx="3" fill="#ccfa78"/>
+      <text x="962" y="7" font-size="21" text-anchor="end" font-family="Geist Mono,Consolas,monospace">491</text>
+    </g>
+    <g transform="translate(0 194)">
+      <text x="36" y="7" font-size="20" font-weight="500">AMD RX 7900 XTX</text>
+      <rect x="264" y="-8" width="529.48" height="16" rx="3" fill="#72dfc5"/>
+      <text x="962" y="7" font-size="21" text-anchor="end" font-family="Geist Mono,Consolas,monospace">427</text>
+    </g>
+    <g transform="translate(0 237)">
+      <text x="36" y="7" font-size="20" font-weight="500">NVIDIA RTX 3090</text>
+      <rect x="264" y="-8" width="527.00" height="16" rx="3" fill="#ccfa78"/>
+      <text x="962" y="7" font-size="21" text-anchor="end" font-family="Geist Mono,Consolas,monospace">425</text>
+    </g>
+    <g transform="translate(0 280)">
+      <text x="36" y="7" font-size="20" font-weight="500">Intel Arc A770</text>
+      <rect x="264" y="-8" width="489.80" height="16" rx="3" fill="#85c8fc"/>
+      <text x="962" y="7" font-size="21" text-anchor="end" font-family="Geist Mono,Consolas,monospace">395</text>
+    </g>
+    <g transform="translate(0 323)">
+      <text x="36" y="7" font-size="20" font-weight="500">AMD RX 5700 XT</text>
+      <rect x="264" y="-8" width="466.24" height="16" rx="3" fill="#72dfc5"/>
+      <text x="962" y="7" font-size="21" text-anchor="end" font-family="Geist Mono,Consolas,monospace">376</text>
+    </g>
+    <g transform="translate(0 366)">
+      <text x="36" y="7" font-size="20" font-weight="500">NVIDIA GTX 1650</text>
+      <rect x="264" y="-8" width="435.24" height="16" rx="3" fill="#ccfa78"/>
+      <text x="962" y="7" font-size="21" text-anchor="end" font-family="Geist Mono,Consolas,monospace">351</text>
+    </g>
+    <g transform="translate(0 409)">
+      <text x="36" y="7" font-size="20" font-weight="500">AMD RX 6900 XT</text>
+      <rect x="264" y="-8" width="403.00" height="16" rx="3" fill="#72dfc5"/>
+      <text x="962" y="7" font-size="21" text-anchor="end" font-family="Geist Mono,Consolas,monospace">325</text>
+    </g>
+    <g transform="translate(0 452)">
+      <text x="36" y="7" font-size="20" font-weight="500">Intel UHD 770</text>
+      <rect x="264" y="-8" width="197.16" height="16" rx="3" fill="#85c8fc"/>
+      <text x="962" y="7" font-size="21" text-anchor="end" font-family="Geist Mono,Consolas,monospace">159</text>
+    </g>
+    <text x="36" y="534" fill="#a9acb5" font-size="17">Tom’s Hardware · Borderlands 3 · Tuned settings</text>
+    <text x="962" y="534" fill="#a9acb5" font-size="17" text-anchor="end">Higher is faster</text>
+  </g>
+</svg>
