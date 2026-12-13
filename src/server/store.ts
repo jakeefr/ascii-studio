@@ -74,7 +74,7 @@ export class StudioStore {
   }
   async init() {
     await Promise.all(
-      ["assets", "projects", "presets", "temp"].map((d) =>
+      ["assets", "projects", "presets", "jobs", "temp"].map((d) =>
         mkdir(join(this.data, d), { recursive: true }),
       ),
     );

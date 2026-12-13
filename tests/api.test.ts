@@ -5,6 +5,30 @@ import { tmpdir } from "node:os";
 import { createCanvas, loadImage } from "@napi-rs/canvas";
 import { buildApp } from "../src/server/app.js";
 describe("shared local API", () => {
+  it("opens an empty library before the first import or export", async () => {
+    const { app, token } = await buildApp({
+      root: await mkdtemp(join(tmpdir(), "form-empty-")),
+    });
+    try {
+      for (const path of [
+        "projects",
+        "assets",
+        "presets",
+        "exports",
+        "ai/jobs",
+      ]) {
+        const response = await app.inject({
+          url: "/api/" + path,
+          headers: { authorization: `Bearer ${token}` },
+        });
+        expect(response.statusCode, path).toBe(200);
+        expect(response.json(), path).toEqual([]);
+      }
+    } finally {
+      await app.close();
+    }
+  });
+
   it("previews a real candidate on the active branch even when the saved style is bypassed or disconnected", async () => {
     const { app, store, token } = await buildApp({
         root: await mkdtemp(join(tmpdir(), "form-hover-")),
