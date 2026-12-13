@@ -1,7 +1,7 @@
 import { it, expect } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdtemp, writeFile, stat, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { createCanvas } from "@napi-rs/canvas";
@@ -12,7 +12,13 @@ it("exposes working image import and inline previews over real stdio MCP", async
   await app.listen({ host: "127.0.0.1", port: 0 });
   const port = (app.server.address() as any).port;
   const file = join(root, "chat-attachment.png");
-  await writeFile(file, createCanvas(80, 60).toBuffer("image/png"));
+  const canvas = createCanvas(80, 60);
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#db5b42";
+  ctx.fillRect(0, 0, 80, 60);
+  ctx.fillStyle = "white";
+  ctx.fillRect(20, 10, 40, 40);
+  await writeFile(file, canvas.toBuffer("image/png"));
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: ["--import", "tsx", resolve("src/mcp/index.ts")],
@@ -62,8 +68,93 @@ it("exposes working image import and inline previews over real stdio MCP", async
           c.data.length > 100,
       ),
     ).toBe(true);
+
+    const call = async (name: string, args: Record<string, unknown>) => {
+      const result: any = await client.callTool({ name, arguments: args });
+      expect(result.isError, result.content[0]?.text).not.toBe(true);
+      return result.content;
+    };
+    const get = async (name: string, args: Record<string, unknown>) =>
+      JSON.parse((await call(name, args)).at(-1).text);
+    const projectId = p.id;
+    const commands = [
+      { type: "set-style", nodeId: "style", mode: "cyanotype" },
+    ];
+    const batch = { projectId, revision: p.revision, commands };
+    const draft = await call("render_preview", {
+      ...batch,
+      mode: "compare",
+      width: 120,
+    });
+    expect(draft.slice(0, 2).map((v: any) => v.type)).toEqual([
+      "image",
+      "image",
+    ]);
+    expect(draft[0].data === draft[1].data).toBe(false);
+    expect((await get("get_project", { projectId })).revision).toBe(p.revision);
+    const saved = await get("apply_commands", batch);
+    expect(saved.revision).toBe(p.revision + 1);
+    const after = await call("render_preview", { projectId, width: 120 });
+    expect(after[0].data === draft[1].data).toBe(true);
+    const stale = await client.callTool({
+      name: "export_project",
+      arguments: { projectId, revision: p.revision, format: "png" },
+    });
+    expect(stale.isError).toBe(true);
+    expect(await get("list_exports", { projectId })).toEqual([]);
+    const exportFile = async (format: string) => {
+      const job = await get("export_project", {
+        projectId,
+        revision: saved.revision,
+        format,
+      });
+      const finished = await get("get_job", { jobId: job.id, waitMs: 10000 });
+      expect(finished.status).toBe("complete");
+      expect(finished.result.bytes).toBe(
+        (await stat(finished.result.path)).size,
+      );
+      return finished.result.path;
+    };
+    await exportFile("png");
+    const copy = await get("import_project", {
+      path: await exportFile("project"),
+    });
+    expect(copy.id).not.toBe(projectId);
+    const restyled = await get("studio_action", {
+      projectId,
+      revision: saved.revision,
+      action: "Restyle",
+    });
+    const styled = await get("apply_style", {
+      projectId,
+      revision: restyled.revision,
+      styleId: "characters",
+    });
+    const disconnected = await get("apply_commands", {
+      projectId,
+      revision: styled.revision,
+      commands: [{ type: "remove-node", nodeId: "style" }],
+    });
+    const recovery = await call("render_preview", {
+      projectId,
+      mode: "last-connected",
+      width: 120,
+    });
+    expect(recovery[0].type).toBe("image");
+    const restored = await get("restore_connected", {
+      projectId,
+      revision: disconnected.revision,
+    });
+    expect(restored.nodes).toEqual(styled.nodes);
+    const bg = await get("create_background", { pattern: "rain" });
+    expect(bg.animation).toMatchObject({ pattern: "rain", enabled: true });
+    const sample = async (time: number) =>
+      (await call("render_preview", { projectId: bg.id, time, width: 320 }))[0]
+        .data;
+    expect((await sample(0)) === (await sample(1))).toBe(false);
   } finally {
     await client.close();
     await app.close();
+    await rm(root, { recursive: true, force: true, maxRetries: 5 });
   }
-});
+}, 30000);

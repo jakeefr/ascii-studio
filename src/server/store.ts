@@ -316,9 +316,23 @@ export class StudioStore {
         throw new Error("Primary video must be connected to a source node");
     }
   }
-  async create(assetId?: string, name?: string): Promise<Project> {
+  async create(assetId?: string, name?: string, background?: Exclude<Project["animation"]["pattern"], "pulse">): Promise<Project> {
     await this.init();
-    const p = createProject(assetId, name);
+    const p = createProject(assetId, name ?? (background ? "ASCII background" : undefined));
+    if (background) {
+      if (assetId) throw Error("A procedural background does not use an image.");
+      p.width = 1280;
+      p.height = 720;
+      p.nodes[0].mode = "gradient";
+      p.nodes[0].params = {color1:"#bafa7a",color2:"#35afdc",angle:32};
+      Object.assign(p.nodes[1].params,{
+        backdrop:"solid", background:"#070c12",charPreset:"custom",
+        customChars:" .:;+x*#%@",
+        fontSize:18,
+      });
+      p.animation = {...p.animation, enabled:true, pattern:background, cycles:1, density:4, amount:95, duration:6};
+      validateGraph(p,true);
+    }
     if (assetId) {
       const a = await this.getAsset(assetId);
       p.width = Math.min(STILL_MAX_EDGE, a.width);

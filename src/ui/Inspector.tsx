@@ -16,6 +16,7 @@ import {
   BoxSelect,
   Layers3,
 } from "lucide-react";
+import { AnimationControls } from "./AnimationControls.js";
 import { Control } from "./Control.js";
 import { DraftText } from "./DraftText.js";
 import type { StudioState } from "./state.js";
@@ -36,12 +37,14 @@ export function Inspector({
   onSelect,
   onReorder,
   onCollapse,
+  onExportAnimation,
 }: {
   s: StudioState;
   selected: GraphNode;
   onAddEffect: (id: string) => void;
   onSelect: (id: string) => void;
   onCollapse: () => void;
+  onExportAnimation: () => void;
   onReorder: (id: string, d: number) => void;
 }) {
   const tab = s.propertyGroup,
@@ -549,71 +552,8 @@ export function Inspector({
         )}
         {tab === "motion" && (
           <>
+            <AnimationControls s={s} onExport={onExportAnimation} />
             <ProcessingPanel s={s} node={processingNode} group="motion" />
-            <div className="selected-look">
-              <h2>A little movement.</h2>
-              <p>Animate the treatment while keeping the original picture.</p>
-            </div>
-            <label className="toggle-line">
-              <span>Animate look</span>
-              <input
-                type="checkbox"
-                checked={p.animation.enabled}
-                onChange={(e) =>
-                  s.send([
-                    {
-                      type: "set-animation",
-                      animation: { enabled: e.target.checked },
-                    },
-                  ])
-                }
-              />
-              <span className="toggle-visual" />
-            </label>
-            {[
-              {
-                key: "speed",
-                label: "Speed",
-                type: "range",
-                min: 0,
-                max: 5,
-                step: 0.1,
-                default: 1,
-              },
-              {
-                key: "amount",
-                label: "Intensity",
-                type: "range",
-                min: 0,
-                max: 100,
-                default: 30,
-              },
-              {
-                key: "duration",
-                label: "Loop length · seconds",
-                type: "range",
-                min: 1,
-                max: 30,
-                default: 5,
-              },
-              {
-                key: "fps",
-                label: "Animation frame rate",
-                type: "range",
-                min: 1,
-                max: 60,
-                default: 24,
-              },
-            ].map((c) =>
-              field(
-                c as ControlDefinition,
-                p.animation[c.key as keyof typeof p.animation],
-                (v) =>
-                  void s.send([
-                    { type: "set-animation", animation: { [c.key]: v } },
-                  ]),
-              ),
-            )}
             {s.assets.some(
               (a) =>
                 a.kind === "video" && p.nodes.some((n) => n.assetId === a.id),

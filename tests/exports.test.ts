@@ -373,6 +373,31 @@ describe("verified exports", () => {
       if (animated) expect(new Set(frames).size).toBeGreaterThan(1);
     }
   });
+  it.each(["mp4", "gif"] as const)(
+    "encodes distinct ASCII frames at the requested cadence in %s",
+    async (format) => {
+      const { store } = await setup();
+      const p = await store.create(undefined, "Loop", "wave");
+      p.animation.duration = 1;
+      p.animation.fps = 10;
+      const queue = new ExportQueue(store);
+      const job = await queue.wait(
+        (await queue.start(p, { format, scale: 0.25 })).id,
+      );
+      expect(job.status, job.error).toBe("complete");
+      const { stdout } = await execFileAsync(
+        "ffmpeg",
+        ["-v", "error", "-i", job.result!.path, "-f", "framemd5", "-"],
+        { encoding: "utf8", windowsHide: true },
+      );
+      const frames = stdout
+        .split("\n")
+        .filter((line) => line.startsWith("0,"))
+        .map((line) => line.split(",").at(-1));
+      expect(frames).toHaveLength(10);
+      expect(new Set(frames).size).toBe(10);
+    },
+  );
   it("cancels queued jobs without publishing partial files", async () => {
     const { store, p } = await setup();
     const q: any = new ExportQueue(store);

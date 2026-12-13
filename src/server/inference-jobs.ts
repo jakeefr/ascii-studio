@@ -38,6 +38,8 @@ export type LocalBackend = {
 };
 export class InferenceQueue {
   private jobs = new Map<string, InferenceJob>();
+  // Readers see the same durable state as subscribers while a write is pending.
+  private published = new Map<string, InferenceJob>();
   private controls = new Map<string, AbortController>();
   private tail = Promise.resolve();
   private locks = new Map<string, Promise<unknown>>();
@@ -74,6 +76,7 @@ export class InferenceQueue {
           await this.persist(job);
         }
         this.jobs.set(id, job);
+        this.published.set(id, structuredClone(job));
       } catch {
         /* Damaged records stay on disk and cannot become fabricated results. */
       }
@@ -82,12 +85,14 @@ export class InferenceQueue {
   }
   private async persist(job: InferenceJob) {
     job.updatedAt = new Date().toISOString();
+    const snapshot = structuredClone(job);
     await this.store.atomic(
       join(this.directory, idSchema.parse(job.id) + ".json"),
-      job,
+      snapshot,
     );
+    this.published.set(job.id, snapshot);
     try {
-      this.onUpdate?.(structuredClone(job));
+      this.onUpdate?.(structuredClone(snapshot));
     } catch {
       // A closed viewer cannot change or fail a persisted inference job.
     }
@@ -103,12 +108,12 @@ export class InferenceQueue {
     }
   }
   async get(id: string) {
-    const job = this.jobs.get(idSchema.parse(id));
+    const job = this.published.get(idSchema.parse(id));
     if (!job) throw new Error("Inference job does not exist");
     return structuredClone(job);
   }
   list() {
-    return [...this.jobs.values()]
+    return [...this.published.values()]
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       .slice(0, 100)
       .map((j) => structuredClone(j));

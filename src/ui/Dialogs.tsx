@@ -16,7 +16,7 @@ import { api, fileBase64 } from "./api.js";
 import { outputSettings } from "../shared/output.js";
 import type { Job, Project, PublicAsset } from "../shared/model.js";
 import { PreviewImage, DisconnectedPreview } from "./PreviewImage.js";
-import { isRender } from "./explore.js";
+import { isRender } from "../shared/explore.js";
 import { connectedNodes, hasPreviewInput } from "../shared/source.js";
 export function Modal({
   title,
@@ -63,6 +63,7 @@ export function Modal({
   );
 }
 export function ExportDialog({
+  initialFormat = "png",
   s,
   onClose,
   job,
@@ -70,13 +71,14 @@ export function ExportDialog({
 }: {
   s: StudioState;
   onClose: () => void;
+  initialFormat?: "mp4" | "png";
   job?: Job;
   setJob: (j: Job | undefined) => void;
 }) {
-  const [format, setFormat] = useState("png"),
+  const [format, setFormat] = useState<string>(initialFormat),
     [scale, setScale] = useState(1),
     [mute, setMute] = useState(false),
-    [duration, setDuration] = useState(5),
+    [duration, setDuration] = useState(s.project!.animation.duration),
     [fps, setFps] = useState("source"),
     [jpegQuality, setJpegQuality] = useState(92),
     [matte, setMatte] = useState("#080808"),
@@ -193,6 +195,7 @@ export function ExportDialog({
               onClick={() => {
                 setJob(undefined);
                 setFormat(id);
+                if (id === "gif" && duration > 15) setDuration(15);
                 setError("");
               }}
               key={id}
@@ -270,7 +273,11 @@ export function ExportDialog({
                 value={fps}
                 onChange={(e) => setFps(e.target.value)}
               >
-                <option value="source">Source cadence / project rate</option>
+                <option value="source">
+                  {activeVideo
+                    ? "Source cadence"
+                    : p.animation.fps + " fps · project"}
+                </option>
                 {[15, 20, 24, 30, 60].map((n) => (
                   <option key={n} value={n}>
                     {n} fps
@@ -282,8 +289,8 @@ export function ExportDialog({
               <span>Include source audio</span>
               <input
                 type="checkbox"
-                disabled={!!busy || format === "gif"}
-                checked={!mute && format !== "gif"}
+                disabled={!!busy || !activeVideo || format === "gif"}
+                checked={activeVideo && !mute && format !== "gif"}
                 onChange={(e) => setMute(!e.target.checked)}
               />
               <span className="toggle-visual" />
@@ -292,13 +299,17 @@ export function ExportDialog({
               <label className="select-line">
                 Loop length
                 <select
+                  aria-label="Loop length"
                   disabled={!!busy}
                   value={duration}
                   onChange={(e) => setDuration(Number(e.target.value))}
                 >
-                  {[3, 5, 10, 15].map((v) => (
+                  {Array.from(
+                    { length: format === "gif" ? 15 : 30 },
+                    (_, i) => i + 1,
+                  ).map((v) => (
                     <option key={v} value={v}>
-                      {v} seconds
+                      {v} {v === 1 ? "second" : "seconds"}
                     </option>
                   ))}
                 </select>

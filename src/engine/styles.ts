@@ -13,6 +13,7 @@ import {
   paletteAt,
   PALETTES,
 } from "./utils.js";
+import { glyphStyles, type Project } from "../shared/model.js";
 import { drawGlyphs, type GlyphGrid } from "./glyphs.js";
 import { applyEffect } from "./effects.js";
 import { referenceMaterial } from "./reference-materials.js";
@@ -37,6 +38,7 @@ export function applyStyle(
   time = 0,
   manual?: ManualGeometry,
   processing?: ProcessingSettings,
+  loop?: Project["animation"],
 ): { canvas: Canvas; grid?: GlyphGrid } {
   if (id === "dither" && p.renderVersion === "reference")
     return { canvas: renderDither(input, p, scale) };
@@ -50,7 +52,7 @@ export function applyStyle(
   if (print) return { canvas: print };
   const focus = referenceFocus(input, id, p, scale);
   if (focus) return { canvas: focus };
-  const reference = referenceMaterial(input, id, p, scale, time,processing);
+  const reference = referenceMaterial(input, id, p, scale, time, processing, loop);
   if (reference) return reference;
   const distorted = referenceDistortion(input, id, p, scale, time,processing);
   if (distorted) return distorted;
@@ -62,8 +64,8 @@ export function applyStyle(
   if (optical) return optical;
   const marked = referenceManual(input, id, p, scale, time, manual);
   if (marked) return marked;
-  if (["characters", "mixed", "block", "dots", "braille"].includes(id))
-    return drawGlyphs(input, id, p, scale, time);
+  if (glyphStyles.includes(id))
+    return drawGlyphs(input, id, p, scale, time,loop);
   const w = input.width,
     h = input.height,
     cell = Math.max(2, Math.round(Number(p.cell ?? 9) * scale));

@@ -1,5 +1,7 @@
+import { connectedNodes } from "../shared/source.js";
 import { useState, useRef, useEffect, useCallback } from "react";
 import { api, ApiError, fileBase64 } from "./api.js";
+import type { WorkspaceRequest } from "../shared/workspace.js";
 import type { Project, PublicAsset, Command } from "../shared/model.js";
 import type { Definition } from "../shared/catalog.js";
 import type { Preset } from "../server/store.js";
@@ -15,6 +17,7 @@ const accessibilityDefaults = {
   disableShortcuts: false,
 };
 export function useStudio() {
+  const workspaceHandler = useRef<(req: WorkspaceRequest) => void>(() => {});
   const [accessibility, setAccessibility] = useState(() => {
     try {
       const stored = JSON.parse(
@@ -229,11 +232,23 @@ export function useStudio() {
   }, [accept, notice]);
   useEffect(() => {
     if (!project?.id) return;
-    const events = new EventSource("/api/events");
+    const events = new EventSource(
+      "/api/events?projectId=" + encodeURIComponent(project.id),
+    );
+    events.addEventListener("workspace", (e) =>
+      workspaceHandler.current(JSON.parse(e.data)),
+    );
     events.onopen = () => setConnected(true);
     events.onerror = () => setConnected(false);
     events.onmessage = (e) => {
       const change = JSON.parse(e.data);
+      if (change.type === "preferences") setFavorites(change.favorites);
+      if (change.type === "assets")
+        void refreshAssets().catch((e) => notice(e.message));
+      if (change.type === "presets")
+        void api<Preset[]>("/presets")
+          .then(setPresets)
+          .catch((e) => notice(e.message));
       if (change.type === "inference" && change.job) {
         acceptAiJobs([change.job]);
         return;
@@ -248,7 +263,7 @@ export function useStudio() {
           .catch((e) => notice(e.message));
     };
     return () => events.close();
-  }, [project?.id, accept, notice, acceptAiJobs]);
+  }, [project?.id, accept, notice, acceptAiJobs, refreshAssets]);
   const send = useCallback(
     (commands: unknown[] | ((current: Project) => Command[])) => {
       const id = ref.current?.id;
@@ -378,6 +393,7 @@ export function useStudio() {
     [favorites, notice],
   );
   return {
+    workspaceHandler,
     accessibility,
     setAccessibility,
     reduceMotion,
@@ -409,6 +425,33 @@ export function useStudio() {
     importFile,
     toggleFavorite,
     ref,
+  };
+}
+export function timeline(project: Project, assets: PublicAsset[]) {
+  const nodes = connectedNodes(project);
+  const inputs = nodes
+    .filter((n) => n.type === "source")
+    .map((n) => assets.find((a) => a.id === n.assetId));
+  const media =
+    inputs.find(
+      (a) => a?.kind === "video" && a.id === project.primaryVideoId,
+    ) ??
+    inputs.find((a) => a?.kind === "video") ??
+    inputs[0];
+  const isVideo = media?.kind === "video";
+  const playable =
+    isVideo ||
+    project.animation.enabled ||
+    nodes.some(
+      (n) =>
+        n.enabled &&
+        (n.processing?.motion?.enabled || n.processing?.depth?.enabled),
+    );
+  return {
+    media,
+    isVideo,
+    playable,
+    duration: isVideo ? media.duration || 1 : project.animation.duration,
   };
 }
 export type StudioState = ReturnType<typeof useStudio>;

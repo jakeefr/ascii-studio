@@ -1449,3 +1449,73 @@ test("phone library tabs, retry and layout previews fit the screen", async ({
   await button("Back to editor").click();
   await expect(button("Visualize")).toBeFocused();
 });
+
+test("an agent can inspect and steer one tab without editing the project", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await expect(page.getByTestId("studio-preview")).toBeVisible({
+    timeout: 30000,
+  });
+  const list = async () => (await page.request.get("/api/workspaces")).json();
+  await expect.poll(async () => (await list()).length).toBe(1);
+  const [tab] = await list();
+  const control = (patch: Record<string, unknown>, projectId = tab.projectId) =>
+    page.request.post("/api/workspaces/" + tab.workspaceId, {
+      data: { projectId, patch },
+    });
+  const before = await (await control({})).json();
+  const state = await (
+    await control({ view: "Studio", compare: true, split: 37 })
+  ).json();
+  expect(state).toMatchObject({
+    compare: true,
+    split: 37,
+    revision: before.revision,
+  });
+  await expect(page.getByLabel("Before and after split")).toHaveValue("37");
+  expect((await control({ nodeId: "unknown-node" })).ok()).toBe(false);
+  expect((await control({ view: "Flow" }, "different-project")).ok()).toBe(
+    false,
+  );
+  expect((await control({ view: "Flow" })).ok()).toBe(true);
+  await expect(page.getByTestId("flow-canvas")).toBeVisible();
+  const result = await (
+    await control({ view: "Studio", dialog: "visualize" })
+  ).json();
+  expect(result).toMatchObject({
+    revision: before.revision,
+    compare: false,
+    dialog: "visualize",
+  });
+  await expect(page.getByTestId("layout-preview")).toBeVisible();
+});
+
+test("create a looping ASCII background, scrub it and open a timed movie export", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  await button("Animation").click();
+  await button("New ASCII background").click();
+  await expect(button("Aurora")).toHaveAttribute("aria-pressed", "true");
+  await button("Rain").click();
+  await expect(button("Rain")).toHaveAttribute("aria-pressed", "true");
+  const time = page.getByRole("slider", { name: "Preview time" });
+  await expect(time).toHaveAttribute("max", "6");
+  await button("Play preview").click();
+  await expect
+    .poll(async () => Number(await time.inputValue()))
+    .toBeGreaterThan(0);
+  await button("Pause preview").click();
+  await time.press("Home");
+  await expect(time).toHaveValue("0");
+  await button("Export animation").click();
+  await expect(button("Export MP4")).toBeEnabled();
+  await expect(
+    page.getByRole("combobox", { name: "Loop length", exact: true }),
+  ).toHaveValue("6");
+  await button("GIF").click();
+  await expect(button("Export GIF")).toBeEnabled();
+});

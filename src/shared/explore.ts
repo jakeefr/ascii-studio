@@ -1,7 +1,7 @@
-import type { Definition } from "../shared/catalog.js";
-import type { Command, Project, PublicAsset } from "../shared/model.js";
-import { applyCommands, selectStyleCommands } from "../shared/project.js";
-import { connectedNodes, hasPreviewInput } from "../shared/source.js";
+import type { Definition } from "./catalog.js";
+import type { Command, Project, PublicAsset } from "./model.js";
+import { applyCommands, selectStyleCommands } from "./project.js";
+import { connectedNodes, hasPreviewInput } from "./source.js";
 
 export type ExploreAction = "Inspire" | "Shuffle" | "Restyle";
 export function isRender(asset: PublicAsset) {

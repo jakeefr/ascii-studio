@@ -1,6 +1,8 @@
 import type { Canvas } from "@napi-rs/canvas";
 import type { Params } from "../shared/catalog.js";
-import { canvas, luma, hex, paletteAt, random } from "./utils.js";
+import { glyphMotion } from "./glyph-motion.js";
+import type { Project } from "../shared/model.js";
+import { canvas, clamp, luma, hex, paletteAt, random } from "./utils.js";
 import { GLYPH_PRESETS } from "../shared/glyph-presets.js";
 import type { GlyphExportOptions } from "../shared/glyph-export.js";
 export type GlyphCell = { char: string; color: string; alpha: number };
@@ -19,6 +21,7 @@ export function drawGlyphs(
   p: Params,
   scale: number,
   time = 0,
+  loop?: Project["animation"],
 ): { canvas: Canvas; grid?: GlyphGrid } {
   const reference = p.renderVersion === "reference";
   if (reference)
@@ -64,20 +67,28 @@ export function drawGlyphs(
     cells: [],
   };
   const chars = [...String(p.chars || " .:-=+*#%@")];
-  const rng = random(Number(p.seed ?? 42) + Math.floor(time * 12));
+  const motion = loop && glyphMotion(loop, time, w / h);
+  const rng = random(
+    Number(p.seed ?? 42) + (motion ? 0 : Math.floor(time * 12)),
+  );
   x.font = `${cellH}px "Geist Mono", "Segoe UI Symbol", monospace`;
   x.textBaseline = "top";
   const at = (sx: number, sy: number) => {
     const i =
-      (Math.min(h - 1, Math.floor(sy)) * w + Math.min(w - 1, Math.floor(sx))) *
+      (clamp(Math.floor(sy), 0, h - 1) * w + Math.min(w - 1, Math.floor(sx))) *
       4;
     return [data[i], data[i + 1], data[i + 2], data[i + 3]];
   };
   for (let row = 0; row < rows; row++)
     for (let col = 0; col < cols; col++) {
-      const [r, g, b, a] = at(col * cellW + cellW / 2, row * cellH + cellH / 2);
+      const cx = (col + 0.5) * cellW,
+        cy = (row + 0.5) * cellH;
+      const sample = motion?.(cx / w, cy / h, col);
+      const shift = (sample?.offset ?? 0) * h;
+      const [r, g, b, a] = at(cx, cy + shift);
       let v = luma(r, g, b);
       if (p.invert) v = 1 - v;
+      if (sample) v = clamp(v + sample.tone, 0, 1);
       let char =
         chars[
           Math.min(chars.length - 1, Math.floor(v * (chars.length - 0.001)))
@@ -103,11 +114,11 @@ export function drawGlyphs(
         for (const [dx, dy, bit] of dots) {
           const q = at(
             col * cellW + ((dx + 0.5) * cellW) / 2,
-            row * cellH + ((dy + 0.5) * cellH) / 4,
+            row * cellH + ((dy + 0.5) * cellH) / 4 + shift,
           );
           if (
             (p.invert ? 1 - luma(q[0], q[1], q[2]) : luma(q[0], q[1], q[2])) >
-            0.4
+            0.4 - (sample?.tone ?? 0)
           )
             bits |= bit;
         }
@@ -125,7 +136,8 @@ export function drawGlyphs(
           : p.colorMode === "palette"
             ? paletteAt("mint", v)
             : hex(r, g, b);
-      const alpha = ((Number(p.opacity ?? 100) / 100) * a) / 255;
+      const alpha =
+        ((Number(p.opacity ?? 100) / 100) * a * (sample?.opacity ?? 1)) / 255;
       grid.cells.push({ char, color, alpha });
       if (char === " " || !alpha) continue;
       x.globalAlpha = alpha;

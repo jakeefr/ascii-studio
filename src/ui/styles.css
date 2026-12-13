@@ -3687,3 +3687,36 @@ img {
     min-height: 44px;
   }
 }
+
+.loop-intro .soft-button, .loop-patterns button, .loop-export {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 36px;
+}
+.loop-intro .soft-button { width: 100%; margin: 12px 0 8px; }
+.loop-patterns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  padding: 16px 17px 6px;
+}
+.loop-patterns button {
+  border: 1px solid #454549;
+  border-radius: 5px;
+  color: #ddd;
+  font-size: 12px;
+}
+.loop-patterns button:hover { background: #2c2c2c; }
+.loop-patterns button:last-child { grid-column: span 2; }
+.loop-patterns button[aria-pressed=true] {
+  background: #242c1d;
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.inspector-content .loop-export {
+  width: calc(100% - 34px);
+  background: var(--accent);
+  color: #111;
+}

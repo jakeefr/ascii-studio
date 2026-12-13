@@ -1,7 +1,22 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
-import { exportSchema } from "../shared/model.js";
+import {
+  loopPatternSchema,
+  exportSchema,
+  idSchema,
+  layoutIdSchema,
+  type Project,
+  type Job,
+} from "../shared/model.js";
+import { readFile, stat } from "node:fs/promises";
+import { isAbsolute } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { exploreCommands } from "../shared/explore.js";
+import { workspacePatchSchema } from "../shared/workspace.js";
+import { hasPreviewInput, connectedNodes } from "../shared/source.js";
+import { outputSettings } from "../shared/output.js";
+import { selectStyleCommands } from "../shared/project.js";
 import { GENERATION_ASPECTS } from "../shared/inference.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import {
@@ -14,7 +29,7 @@ const server = new McpServer(
   { name: "ascii-studio", version: "0.1.0" },
   {
     instructions:
-      "A local image/video-effects studio. Import the ACTUAL attached file as source; never redraw or approximate it. Additional reference images have role reference and do not replace the source. Read the catalog/schema, edit a versioned project with typed commands, render and inspect its inline preview, then export only when requested. Tone/vibe interpretation happens in this chat; all image effects run locally. Studio and Flow show the same project.",
+      "A local image/video-effects studio. Import the ACTUAL attached file as source; never redraw or approximate it. Additional reference images have role reference and do not replace the source. Use list_workspaces to find the open project, get_project to read the revision, and get_style_schema or get_command_schema for exact inputs. Try commands with render_preview before apply_commands. Inspect the real image. Export only when requested and verify completion with get_job. Tone/vibe interpretation happens in this chat; all image effects run locally. Studio and Flow show the same project.",
   },
 );
 const json = (v: unknown): CallToolResult => ({
@@ -38,9 +53,9 @@ function tool(
     }
   });
 }
-const id = z
-  .string()
-  .describe("Stable project or asset ID returned by the studio");
+const id = idSchema.describe(
+  "Stable project or asset ID returned by the studio",
+);
 tool(
   "get_ai_status",
   "Check the real local model/runtime readiness and native versus resized output limits.",
@@ -167,16 +182,25 @@ tool(
 );
 tool(
   "get_capabilities",
-  "Discover the local studio, supported operations and connection state.",
-  {},
-  async () => ({
-    ...(await (await localRequest("/api/catalog")).json()),
-    studioUrl: APP_URL,
-    workflow:
-      "import_asset → create_project → get_style_schema → apply_commands → render_preview → export_project",
-    sourcePolicy:
-      "Use exact original attachment bytes. Paths must be absolute. Do not generate a substitute.",
-  }),
+  "Discover local studio limits, tools and catalogs. Request detailed controls only when needed.",
+  { details: z.boolean().default(false) },
+  async ({ details }) => {
+    const catalog = await (await localRequest("/api/catalog")).json();
+    return {
+      ...catalog,
+      styles: details
+        ? catalog.styles
+        : catalog.styles.map((d: { id: string }) => d.id),
+      effects: details
+        ? catalog.effects
+        : catalog.effects.map((d: { id: string }) => d.id),
+      studioUrl: APP_URL,
+      workflow:
+        "list_workspaces or import_asset + create_project → get_project → get_style_schema → render_preview with draft commands → apply_commands → export_project → get_job",
+      sourcePolicy:
+        "Use exact original attachment bytes. Paths must be absolute. Do not generate a substitute.",
+    };
+  },
 );
 tool(
   "list_fonts",
@@ -193,17 +217,26 @@ tool(
 tool(
   "list_styles",
   "Search available local styles and post effects. No credits or model API required.",
-  { query: z.string().optional() },
-  async ({ query }) => {
+  { query: z.string().optional(), details: z.boolean().default(false) },
+  async ({ query, details }) => {
     const c = await (await localRequest("/api/catalog")).json();
     const filter = (d: any) =>
       !query ||
       `${d.name} ${d.category} ${d.description}`
         .toLowerCase()
         .includes(query.toLowerCase());
+    const summarize = (d: any) =>
+      details
+        ? d
+        : {
+            id: d.id,
+            name: d.name,
+            category: d.category,
+            description: d.description,
+          };
     return {
-      styles: c.styles.filter(filter),
-      effects: c.effects.filter(filter),
+      styles: c.styles.filter(filter).map(summarize),
+      effects: c.effects.filter(filter).map(summarize),
     };
   },
 );
@@ -224,15 +257,27 @@ tool(
   "import_asset",
   "Import an actual image/video attachment by absolute file path, preserving and hashing its original bytes. A reference does not change the source.",
   {
+    base64: z
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "Exact original file bytes, base64 without data URL prefix, if this host supplies no path. Include name with extension.",
+      ),
     path: z
       .string()
+      .optional()
       .describe(
         "Absolute path of the attached ORIGINAL file, supplied by this host. Never a generated stand-in.",
       ),
     role: z.enum(["source", "reference"]).default("source"),
     name: z.string().optional(),
   },
-  async (v) => (await localRequest("/api/assets", v)).json(),
+  async (v) => {
+    if (!!v.path === !!v.base64 || (v.base64 && !v.name))
+      throw Error("Provide either an absolute path or base64 plus a filename.");
+    return (await localRequest("/api/assets", v)).json();
+  },
 );
 tool(
   "list_assets",
@@ -247,10 +292,39 @@ tool(
   async (v) => (await localRequest("/api/projects", v)).json(),
 );
 tool(
+  "create_background",
+  "Create a separate animated ASCII background from a procedural gradient, without an upload. Starts at 1280x720, 6s, 24 fps. Use set-animation for cycles, density, reverse, amount, duration and fps. Preview several times before exporting MP4 or GIF.",
+  {
+    pattern: loopPatternSchema.default("aurora"),
+    name: z.string().min(1).max(100).optional(),
+  },
+  async ({ pattern, name }) =>
+    (await localRequest("/api/projects", { background: pattern, name })).json(),
+);
+tool(
   "list_projects",
-  "Find existing saved projects so follow-ups edit the same project.",
-  {},
-  async () => (await localRequest("/api/projects")).json(),
+  "Find projects and their revision, connected sources and output size. Request details for full graphs or use get_project for one project.",
+  { details: z.boolean().default(false) },
+  async ({ details }) => {
+    const projects: Project[] = await (
+      await localRequest("/api/projects")
+    ).json();
+    return details
+      ? projects
+      : projects.map((p) => ({
+          id: p.id,
+          name: p.name,
+          revision: p.revision,
+          updatedAt: p.updatedAt,
+          outputId: p.outputId,
+          output: outputSettings(p),
+          renderable: hasPreviewInput(p),
+          sources: connectedNodes(p)
+            .filter((n) => n.type === "source")
+            .map((n) => n.assetId),
+          studioUrl: APP_URL + "/?project=" + p.id,
+        }));
+  },
 );
 tool(
   "get_project",
@@ -259,13 +333,18 @@ tool(
   async ({ projectId }) =>
     (await localRequest(`/api/projects/${projectId}`)).json(),
 );
+const batch = z
+  .array(z.object({ type: z.string().min(1) }).passthrough())
+  .min(1)
+  .max(100);
+const revision = z.number().int().nonnegative();
 tool(
   "apply_commands",
-  "Atomically edit the shared project at its current revision. Commands: set-blend {nodeId,mode:over|screen|multiply|overlay|difference|lighten|darken|average}; set-style {mode,nodeId?}; set-param {nodeId,key,value}; rename {name}; set-source {assetId,nodeId?}; add-node {node:{id,type,mode?,assetId?,params,enabled,position:{x,y}}}; remove-node {nodeId}; connect {source,target,port?:a|b}; disconnect {edgeId}; set-enabled {nodeId,enabled}; move-node {nodeId,position}; set-output {nodeId?,width?,height?}; set-text {text}; set-crop {crop:{x,y,w,h,rotation}}; set-animation {animation}; set-composition {composition:none|poster|cover|social|hero}; set-primary-video {assetId}. Style changes retain source. Read schemas for valid params. Revision conflicts require rereading.",
+  "Commit one undoable batch of graph, source, style, effect, shape, mask, text, crop, animation or layout edits. Discover all operations and exact fields via get_command_schema. Preview the same commands with render_preview first. On conflict, reread the project.",
   {
     projectId: id,
     revision: z.number().int(),
-    commands: z.array(z.unknown()).min(1).max(100),
+    commands: batch,
   },
   async ({ projectId, ...body }) =>
     (await localRequest(`/api/projects/${projectId}/commands`, body)).json(),
@@ -278,36 +357,93 @@ tool(
 );
 tool(
   "render_preview",
-  "Render and return the actual project as an inline image for visual review. Source media is not replaced. Returns the exact rendered revision.",
+  "Inspect PNG pixels without saving. Use mode compare for original then edited. Supply styleId for a quick audition OR commands and revision to test an exact edit batch. Use last-connected for recovery. Returns actual sizes, revision and editor link.",
   {
     projectId: id,
-    width: z.number().min(64).max(1536).default(1080),
-    time: z.number().min(0).default(0),
-    nodeId: z.string().optional(),
-    layoutId: z.string().optional(),
+    width: z.number().int().min(64).max(1536).default(1080),
+    time: z.number().min(0).max(36000).default(0),
+    nodeId: id.optional(),
+    layoutId: layoutIdSchema.optional(),
+    mode: z
+      .enum(["edited", "original", "compare", "last-connected"])
+      .default("edited"),
+    styleId: id.optional(),
+    commands: batch.optional(),
+    revision: revision.optional(),
   },
-  async ({ projectId, width, time, nodeId, layoutId }) => {
-    const r = await localRequest(
-      `/api/projects/${projectId}/preview?width=${width}&time=${time}${nodeId ? "&node=" + encodeURIComponent(nodeId) : ""}${layoutId ? "&layout=" + encodeURIComponent(layoutId) : ""}`,
-    );
-    return {
-      content: [
-        {
-          type: "image",
-          mimeType: "image/png",
-          data: Buffer.from(await r.arrayBuffer()).toString("base64"),
-        },
-        {
-          type: "text",
-          text: JSON.stringify({
-            projectId,
-            revision: Number(r.headers.get("x-project-revision")),
-            studioUrl: `${APP_URL}/?project=${projectId}`,
-            time,
-          }),
-        },
-      ],
-    };
+  async ({
+    projectId,
+    width,
+    time,
+    nodeId,
+    layoutId,
+    mode,
+    styleId,
+    commands,
+    revision,
+  }) => {
+    if (commands && revision === undefined)
+      throw Error("Draft commands require the current project revision.");
+    if (commands && styleId)
+      throw Error("Use styleId or draft commands separately.");
+    if (
+      (mode === "original" || mode === "last-connected") &&
+      (styleId || commands || layoutId)
+    )
+      throw Error("Use edited or compare mode for a style, draft or layout.");
+    if (layoutId && nodeId)
+      throw Error("Layouts use the active output. Omit nodeId.");
+    const content: CallToolResult["content"] = [];
+    const images = [];
+    let renderedRevision: number | undefined;
+    for (const side of mode === "compare" ? ["original", "edited"] : [mode]) {
+      const query = new URLSearchParams({
+        width: String(width),
+        time: String(time),
+      });
+      if (nodeId) query.set("node", nodeId);
+      if (side === "original") query.set("original", "true");
+      if (side === "last-connected") query.set("lastConnected", "true");
+      if (side === "edited" && layoutId) query.set("layout", layoutId);
+      if (side === "edited" && styleId) query.set("style", styleId);
+      const response = await localRequest(
+        "/api/projects/" + projectId + "/preview?" + query,
+        side === "edited" && commands ? { revision, commands } : undefined,
+      );
+      const actual = Number(response.headers.get("x-project-revision"));
+      if (
+        (renderedRevision !== undefined && actual !== renderedRevision) ||
+        (revision !== undefined && actual !== revision)
+      )
+        throw Error("Revision conflict. Read the project and preview again.");
+      renderedRevision = actual;
+      const bytes = Buffer.from(await response.arrayBuffer());
+      images.push({
+        side,
+        width: bytes.readUInt32BE(16),
+        height: bytes.readUInt32BE(20),
+      });
+      content.push({
+        type: "image",
+        mimeType: "image/png",
+        data: bytes.toString("base64"),
+      });
+    }
+    content.push({
+      type: "text",
+      text: JSON.stringify({
+        projectId,
+        revision: renderedRevision,
+        time,
+        images,
+        draft: !!(commands || styleId),
+        styleId,
+        layoutId,
+        nodeId,
+        studioUrl: APP_URL + "/?project=" + projectId,
+      }),
+    });
+    return { content };
   },
 );
 tool(
@@ -315,6 +451,9 @@ tool(
   "Queue a real export of the current revision. Poll get_job until complete before presenting a path. Character formats require an eligible glyph graph; never drop raster effects silently.",
   {
     projectId: id,
+    revision: revision
+      .optional()
+      .describe("Pass the reviewed revision to reject stale exports."),
     ...exportSchema.shape,
   },
   async ({ projectId, ...body }) =>
@@ -329,8 +468,38 @@ tool(
 tool(
   "get_job",
   "Read export progress, failure or the verified completed output path.",
-  { jobId: id },
-  async ({ jobId }) => (await localRequest(`/api/jobs/${jobId}`)).json(),
+  {
+    jobId: id,
+    waitMs: z
+      .number()
+      .int()
+      .min(0)
+      .max(30000)
+      .default(0)
+      .describe("Wait up to this many milliseconds for a terminal status."),
+  },
+  async ({ jobId, waitMs }) => {
+    const until = Date.now() + waitMs;
+    for (;;) {
+      const job: Job = await (await localRequest("/api/jobs/" + jobId)).json();
+      if (job.status === "complete" && job.result) {
+        const file = await stat(job.result.path);
+        if (!file.isFile() || !file.size)
+          throw Error("The export file is missing or empty. Export again.");
+        return {
+          ...job,
+          result: {
+            ...job.result,
+            bytes: file.size,
+            downloadUrl: APP_URL + job.result.url,
+          },
+        };
+      }
+      if (!["queued", "running"].includes(job.status) || Date.now() >= until)
+        return job;
+      await delay(Math.min(250, until - Date.now()));
+    }
+  },
 );
 tool(
   "cancel_job",
@@ -379,6 +548,136 @@ tool(
   "Save the current look for reuse on other source images.",
   { projectId: id, name: z.string() },
   async (v) => (await localRequest("/api/presets", v)).json(),
+);
+tool(
+  "list_workspaces",
+  "List connected browser tabs by workspaceId and projectId. Use control_workspace with an empty patch to read the selected node, view and timeline.",
+  {},
+  async () => (await localRequest("/api/workspaces")).json(),
+);
+tool(
+  "control_workspace",
+  "Read or change one open editor without modifying its artwork. Set view Studio for zoom, playback and Compare. Split is the percentage of original. The editor confirms the resulting controls. Use apply_commands to edit the project.",
+  {
+    workspaceId: z.string().uuid(),
+    projectId: id,
+    patch: workspacePatchSchema.default({}),
+  },
+  async ({ workspaceId, ...body }) =>
+    (await localRequest("/api/workspaces/" + workspaceId, body)).json(),
+);
+tool(
+  "get_suggestions",
+  "Suggest styles using the pixels of the original source and report its asset IDs.",
+  { projectId: id },
+  async ({ projectId }) =>
+    (await localRequest("/api/projects/" + projectId + "/suggestions")).json(),
+);
+tool(
+  "restore_connected",
+  "Restore the last connected version of a disconnected project as one undoable edit. Inspect render_preview in last-connected mode first. Use the current disconnected revision.",
+  { projectId: id, revision },
+  async ({ projectId, revision }) =>
+    (
+      await localRequest("/api/projects/" + projectId + "/restore-connected", {
+        revision,
+      })
+    ).json(),
+);
+tool(
+  "studio_action",
+  "Run a toolbar action as one undoable edit. Restyle cycles looks. Shuffle changes the photo. Inspire changes photo, style and color. Use apply_style for a specific look.",
+  {
+    projectId: id,
+    revision,
+    action: z.enum(["Restyle", "Shuffle", "Inspire"]),
+  },
+  async ({ projectId, revision, action }) => {
+    const [p, assets, catalog] = await Promise.all(
+      ["/api/projects/" + projectId, "/api/assets", "/api/catalog"].map(
+        async (path) => (await localRequest(path)).json(),
+      ),
+    );
+    return (
+      await localRequest("/api/projects/" + projectId + "/commands", {
+        revision,
+        commands: exploreCommands(p, action, assets, catalog.styles),
+      })
+    ).json();
+  },
+);
+tool(
+  "apply_style",
+  "Set a specific style and parameters on an existing style node, or insert a style before the active output. Check get_style_schema first. Changing styles resets defaults.",
+  {
+    projectId: id,
+    revision,
+    styleId: id,
+    nodeId: id.optional(),
+    params: z
+      .record(z.string(), z.union([z.boolean(), z.number(), z.string()]))
+      .optional(),
+  },
+  async ({ projectId, revision, styleId, nodeId, params }) => {
+    const p: Project = await (
+      await localRequest("/api/projects/" + projectId)
+    ).json();
+    if (nodeId && !p.nodes.some((n) => n.id === nodeId && n.type === "style"))
+      throw Error("Choose an existing style node or omit nodeId.");
+    const { commands } = selectStyleCommands(p, styleId, params, nodeId);
+    return (
+      await localRequest("/api/projects/" + projectId + "/commands", {
+        revision,
+        commands,
+      })
+    ).json();
+  },
+);
+tool(
+  "import_project",
+  "Open a portable .ascii.json or legacy .form.json file as a separate editable project.",
+  { path: z.string() },
+  async ({ path }) => {
+    if (!isAbsolute(path) || !/[.](ascii|form)[.]json$/i.test(path))
+      throw Error(
+        "Provide the absolute path to an .ascii.json or .form.json project.",
+      );
+    if ((await stat(path)).size > 180e6)
+      throw Error("Choose a project package smaller than 180 MB.");
+    return (
+      await localRequest(
+        "/api/import-project",
+        JSON.parse(await readFile(path, "utf8")),
+      )
+    ).json();
+  },
+);
+tool(
+  "list_exports",
+  "Find previously queued and completed exports, optionally for one project.",
+  { projectId: id.optional() },
+  async ({ projectId }) => {
+    const jobs: Job[] = await (await localRequest("/api/exports")).json();
+    return jobs.filter((j) => !projectId || j.projectId === projectId);
+  },
+);
+tool(
+  "list_ai_jobs",
+  "List local generation, depth and installation jobs with status and IDs for get_ai_job or cancel_ai_job.",
+  {},
+  async () => (await localRequest("/api/ai/jobs")).json(),
+);
+tool(
+  "get_favorites",
+  "Read the local library's favorite styles.",
+  {},
+  async () => (await localRequest("/api/preferences")).json(),
+);
+tool(
+  "set_favorites",
+  "Replace the complete favorites list. Read get_favorites and preserve other choices.",
+  { favorites: z.array(z.string().max(200)).max(200) },
+  async (body) => (await localRequest("/api/preferences", body)).json(),
 );
 tool(
   "open_studio",

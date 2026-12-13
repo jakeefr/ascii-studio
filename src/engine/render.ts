@@ -4,7 +4,7 @@ import {
   loadImage,
   GlobalFonts,
 } from "@napi-rs/canvas";
-import type { Project } from "../shared/model.js";
+import { glyphStyles, type Project } from "../shared/model.js";
 import { validateGraph } from "../shared/project.js";
 import { styleById, effectById, validateParams } from "../shared/catalog.js";
 import { canvas, copy } from "./utils.js";
@@ -130,7 +130,12 @@ export async function renderProject(
         const d = styleById(n.mode!);
         const params = validateParams(d, n.params);
         let frame = first.canvas;
-        if (p.animation.enabled) {
+        const loop =
+          p.animation.enabled &&
+          p.animation.pattern &&
+          p.animation.pattern !== "pulse" &&
+          glyphStyles.includes(d.id);
+        if (p.animation.enabled && !loop) {
           frame = copy(frame);
           frame.getContext("2d").filter =
             `brightness(${1 + (Math.sin(time * p.animation.speed * Math.PI * 2) * p.animation.amount) / 500})`;
@@ -149,6 +154,7 @@ export async function renderProject(
             p.animation.enabled ? time : 0,
             n.manual,
             n.processing,
+            loop ? p.animation : undefined,
           ),
           revision: p.revision,
         };

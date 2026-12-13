@@ -3,7 +3,7 @@ import { createProject, applyCommands } from "../src/shared/project.js";
 import { STYLES } from "../src/shared/catalog.js";
 import { hasPreviewInput } from "../src/shared/source.js";
 import type { Project, PublicAsset } from "../src/shared/model.js";
-import { exploreCommands, type ExploreAction } from "../src/ui/explore.js";
+import { exploreCommands, type ExploreAction } from "../src/shared/explore.js";
 
 const assets = [
   { id: "original" },

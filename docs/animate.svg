@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="143" height="36" role="img" aria-label="Animate ASCII">
+  <rect x=".5" y=".5" width="142" height="35" rx="7" fill="#1b1e20" stroke="#484b50"/>
+  <g fill="none" stroke="#ccfa78" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" transform="translate(13,10)">
+    <path d="M3 2l10 6-10 6z"/>
+  </g>
+  <text x="37" y="23" fill="#f4f6f7" font-family="Arial,sans-serif" font-weight="600" font-size="14">Animate ASCII</text>
+</svg>

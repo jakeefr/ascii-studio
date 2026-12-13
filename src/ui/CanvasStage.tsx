@@ -15,7 +15,7 @@ import {
   Sparkles,
   RefreshCw,
 } from "lucide-react";
-import type { StudioState } from "./state.js";
+import { timeline, type StudioState } from "./state.js";
 import type { GraphNode } from "../shared/model.js";
 import { CanvasEditor } from "./CanvasEditor.js";
 import { TextCanvasEditor } from "./TextCanvasEditor.js";
@@ -23,11 +23,7 @@ import { CropCanvasEditor } from "./CropCanvasEditor.js";
 import { GeometryHandles } from "./GeometryHandles.js";
 import { outputSettings } from "../shared/output.js";
 import { DisconnectedPreview, PreviewImage } from "./PreviewImage.js";
-import {
-  sourceForNode,
-  connectedNodes,
-  hasPreviewInput,
-} from "../shared/source.js";
+import { connectedNodes, hasPreviewInput } from "../shared/source.js";
 export function CanvasStage({
   s,
   selected,
@@ -41,6 +37,10 @@ export function CanvasStage({
   onInspire,
   onShuffle,
   guides = true,
+  split,
+  setSplit,
+  playing,
+  setPlaying,
   suspended,
 }: {
   s: StudioState;
@@ -55,6 +55,10 @@ export function CanvasStage({
   onInspire: () => void;
   onShuffle: () => void;
   guides?: boolean;
+  split: number;
+  setSplit: (value: number) => void;
+  playing: boolean;
+  setPlaying: (value: boolean) => void;
   suspended: boolean;
 }) {
   const p = s.project!,
@@ -62,7 +66,6 @@ export function CanvasStage({
     video = useRef<HTMLVideoElement>(null),
     busy = useRef(false);
   const [size, setSize] = useState({ width: 1000, height: 800 }),
-    [split, setSplit] = useState(50),
     [frame, setFrame] = useState<{
       edited: string;
       original?: string;
@@ -70,18 +73,15 @@ export function CanvasStage({
     }>(),
     [error, setError] = useState(""),
     [loading, setLoading] = useState(false),
-    [playing, setPlaying] = useState(false),
     [muted, setMuted] = useState(true);
   const time = s.previewTime,
     setTime = s.setPreviewTime;
-  const media = s.assets.find(
-    (a) =>
-      a.id ===
-      (connectedNodes(p).find((n) => n.assetId === p.primaryVideoId)?.assetId ||
-        sourceForNode(p, p.outputId)?.assetId),
-  );
-  const isVideo = media?.kind === "video",
-    duration = isVideo ? media.duration || 1 : p.animation.duration;
+  const { media, isVideo, duration, playable } = timeline(p, s.assets);
+  const fps = isVideo ? media?.fps || 24 : p.animation.fps;
+  useEffect(() => {
+    if (!playable) setPlaying(false);
+    if (!playable || time > duration) setTime(0);
+  }, [playable, duration]);
   useEffect(() => {
     const ro = new ResizeObserver(([e]) =>
       setSize({ width: e.contentRect.width, height: e.contentRect.height }),
@@ -90,8 +90,8 @@ export function CanvasStage({
     return () => ro.disconnect();
   }, []);
   useEffect(() => {
-    setPlaying(false);
-  }, [p.id, media?.id, suspended]);
+    if (suspended) setPlaying(false);
+  }, [suspended]);
   const connected = hasPreviewInput(p);
   const hover = compare || suspended ? undefined : s.hoverStyle;
   const sourceKey = p.id + "/" + (media?.id ?? p.outputId);
@@ -189,18 +189,21 @@ export function CanvasStage({
         s.notice("Press play again to start video playback.");
       });
     }
-    const timer = setInterval(() => {
-      const next = isVideo
-        ? video.current?.currentTime || 0
-        : (performance.now() - started) / 1000;
-      if (next >= duration - 0.02) {
-        setPlaying(false);
-        return;
-      }
-      if (!busy.current) setTime(Math.floor(next * 12) / 12);
-    }, 80);
+    const timer = setInterval(
+      () => {
+        const next = isVideo
+          ? video.current?.currentTime || 0
+          : (performance.now() - started) / 1000;
+        if (isVideo && next >= duration - 0.02) {
+          setPlaying(false);
+          return;
+        }
+        if (!busy.current) setTime(Math.floor((next % duration) * fps) / fps);
+      },
+      1000 / Math.min(30, Math.max(12, fps)),
+    );
     return () => clearInterval(timer);
-  }, [playing, isVideo, duration]);
+  }, [playing, isVideo, duration, fps]);
   const ratio = native.width / native.height,
     fit = Math.max(
       1,
@@ -328,11 +331,7 @@ export function CanvasStage({
           Updating
         </span>
       )}
-      {(isVideo ||
-        p.animation.enabled ||
-        p.nodes.some(
-          (n) => n.processing?.motion?.enabled || n.processing?.depth?.enabled,
-        )) && (
+      {playable && (
         <div className="playback">
           <button
             aria-label={playing ? "Pause preview" : "Play preview"}
@@ -348,7 +347,7 @@ export function CanvasStage({
             type="range"
             min={0}
             max={duration}
-            step={0.04}
+            step={1 / fps}
             value={time}
             onChange={(e) => {
               setPlaying(false);

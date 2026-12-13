@@ -294,11 +294,22 @@ export class ExportQueue {
           job.progress = Math.round(((i + 1) / times.length) * 88);
           if (i % 10 === 0) await this.persist(job);
         };
+        // Fit whole glyph cycles to an explicit still export length. Never
+        // retime connected videos or mutate the saved project.
+        const animation = p.animation;
+        const clip =
+          !primary &&
+          animation.enabled &&
+          animation.pattern &&
+          animation.pattern !== "pulse" &&
+          duration !== animation.duration
+            ? { ...p, animation: { ...animation, duration } }
+            : p;
         async function* frames() {
           try {
             for (const [i, time] of times.entries()) {
               check();
-              const out = await renderProject(p, resolver, {
+              const out = await renderProject(clip, resolver, {
                 width,
                 height,
                 time,

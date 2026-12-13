@@ -138,10 +138,16 @@ export const cropSchema = z
     "Crop exceeds source",
   );
 export const textSchema = flowTextSchema;
+export const loopPatternSchema = z.enum(["wave", "ripple", "rain", "aurora"]);
+export const glyphStyles = ["characters", "mixed", "block", "dots", "braille", "asciiStudio", "keycap"];
 export const animationSchema = z
   .object({
     enabled: z.boolean(),
     speed: z.number().min(0).max(5),
+    pattern: z.union([loopPatternSchema, z.literal("pulse")]).optional(),
+    cycles: z.number().int().min(1).max(8).optional(),
+    density: z.number().min(1).max(12).optional(),
+    reverse: z.boolean().optional(),
     amount: z.number().min(0).max(100),
     duration: z.number().min(1).max(30),
     fps: z.number().int().min(1).max(60),

@@ -12,6 +12,8 @@ import {
   random,
   pixelMap,
 } from "./utils.js";
+import { glyphMotion } from "./glyph-motion.js";
+import type { Project } from "../shared/model.js";
 import type { GlyphGrid } from "./glyphs.js";
 const blendModes = [
   "source-over",
@@ -124,6 +126,7 @@ export function referenceMaterial(
   scale: number,
   time: number,
   processing?:ProcessingSettings,
+  loop?: Project["animation"],
 ): { canvas: Canvas; grid?: GlyphGrid } | undefined {
   if (
     ![
@@ -141,6 +144,7 @@ export function referenceMaterial(
     h = input.height,
     n = (key: string, fallback = 0) => Number(p[key] ?? fallback),
     at = sample(input);
+  const motion = loop && glyphMotion(loop, time, w / h);
   if (id === "asciiStudio") {
     const cell = Math.max(3, n("fontSize", 11) * scale),
       cw = cell * 0.65,
@@ -170,8 +174,9 @@ export function referenceMaterial(
     };
     for (let row = 0; row < rows; row++)
       for (let col = 0; col < cols; col++) {
-        const [r, g, b, a] = at((col + 0.5) * cw, (row + 0.5) * cell),
-          v = luma(r, g, b),
+        const m = motion?.(((col + 0.5) * cw) / w, ((row + 0.5) * cell) / h, col);
+        const [r, g, b, a] = at((col + 0.5) * cw, (row + 0.5) * cell + (m?.offset ?? 0) * h),
+          v = clamp(luma(r, g, b) + (m?.tone ?? 0), 0, 1),
           chance = rng(),
           mode = String(p.asciiMixMode),
           cx = (col + 0.5) * cw,
@@ -201,7 +206,7 @@ export function referenceMaterial(
                     Math.floor((v * 0.6 + chance * 0.4) * pal.length),
                   )
                 ];
-        const alpha = ((a / 255) * n("charOpacity", 100)) / 100;
+        const alpha = ((a / 255) * n("charOpacity", 100) * (m?.opacity ?? 1)) / 100;
         x.fillStyle = colour;
         x.strokeStyle = colour;
         x.globalAlpha = alpha;
@@ -299,8 +304,9 @@ export function referenceMaterial(
                 : alphabets.classic;
     for (let y = 0; y < h; y += cell)
       for (let xx = 0; xx < w; xx += cw) {
-        const [r, g, b, a] = at(xx + cw / 2, y + cell / 2),
-          v = Math.pow(luma(r, g, b), 0.5 + n("kc-focus", 50) / 70),
+        const m = motion?.((xx + cw / 2) / w, (y + cell / 2) / h, Math.round(xx / cw));
+        const [r, g, b, a] = at(xx + cw / 2, y + cell / 2 + (m?.offset ?? 0) * h),
+          v = Math.pow(clamp(luma(r, g, b) + (m?.tone ?? 0), 0, 1), 0.5 + n("kc-focus", 50) / 70),
           rr = rng();
         if (v < n("kc-cutoff", 26) / 150) continue;
         const colour =
@@ -320,7 +326,7 @@ export function referenceMaterial(
           y + cell / 2 + ((rng() - 0.5) * cell * n("kc-scatter", 20)) / 180,
         );
         x.rotate(((rng() - 0.5) * n("kc-scatter", 20)) / 180);
-        x.globalAlpha = a / 255;
+        x.globalAlpha = (a / 255) * (m?.opacity ?? 1);
         const kw = Math.max(1, cw - gap),
           kh = Math.max(1, cell - gap),
           radius = (Math.min(kw, kh) * n("kc-radius", 22)) / 200;

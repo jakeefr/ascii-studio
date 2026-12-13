@@ -5,7 +5,7 @@ description: Create and refine local image/video effects in ASCII Studio from re
 
 # ASCII Studio
 
-Use the `ascii-studio` MCP tools. The local studio is at http://127.0.0.1:4317 and auto-starts when tools connect. No image model, API key or extra studio subscription is required for deterministic effects. Interpret the user's tone/vibe yourself and translate it into the actual schema; do not call another LLM.
+Use the `ascii-studio` MCP tools. By default, the local studio is at http://127.0.0.1:4317 and auto-starts when tools connect. No image model, API key or extra studio subscription is required for deterministic effects. Interpret the user's tone/vibe yourself and translate it into the actual schema.
 
 Local image-conditioned generation and AI depth use the studio's private local runtime. These are separate from deterministic realtime styles. Use the live capability/schema tools to choose the requested operation.
 
@@ -17,13 +17,23 @@ Images shown to explain a layout/style have role `reference`. They are not sourc
 
 ## Workflow
 
-1. Read `list_projects`/`get_project` for follow-ups. Reuse the current project and source unless a new one is requested.
-2. Import actual bytes for a new source and `create_project` using the returned asset ID. Source/reference roles and SHA-256 are returned.
-3. Query `list_styles` and `get_style_schema`. Use supported IDs/ranges; do not guess parameter names.
-4. `apply_commands` at the current revision. Initial node IDs are `source`, `style`, `output`. A tone prompt usually selects a style and changes cell, ink, background and effect settings. Style selection resets that node's parameters to its defaults, so set parameters afterwards in the same transaction.
-5. Call `render_preview`, look at the actual inline image, refine when needed. Return/show the image, not just a description. Mention the source filename and a short explanation of the look.
-6. `open_studio` makes the same project visible in Studio and Flow. Manual edits and agent edits share state. On revision conflict, reread and apply only the intended changes.
-7. `export_project` only when requested; poll `get_job` until complete. Present the returned existing output path using the host's image/file rendering conventions. Never present a queued filename as a finished export.
+1. For an open project, use `list_workspaces` and `control_workspace` with the returned workspaceId, projectId and an empty patch. Target the requested tab. If several tabs are ambiguous, use the project ID from the user's prompt or clarify. Use `list_projects` for a closed project and `get_project` to read the current graph, source and revision.
+2. For new media use `import_asset` with its absolute path or exact base64 bytes and filename. Then call `create_project` with the returned asset ID. Verify source and reference roles and SHA-256. Use `import_project` for a portable project.
+3. Query `list_styles`, `get_style_schema` and `get_command_schema` for supported settings. Initial node IDs are `source`, `style`, and `output`. Changing styles resets the node defaults. Place parameter edits after the style selection in the same command batch.
+4. For a quick audition, call `render_preview` with a styleId. For an exact draft, supply commands and the current revision instead. Use mode `compare` for the original followed by the edited image. Inspect and show the actual returned images. Drafts do not change the project. For a disconnected output, inspect `last-connected` before using `restore_connected` with the current revision.
+5. Apply requested changes with `apply_commands` using the reviewed batch and revision. Use `apply_style` for a specific look or `studio_action` for Restyle, Shuffle or Inspire. Shuffle and Inspire change the source. On a revision conflict, reread the graph and incorporate the user's intervening edits before previewing again.
+6. Use `open_studio` to open the project. Use `control_workspace` for view-only changes such as `{"view":"Studio","compare":true,"split":40}` or `{"view":"Flow","nodeId":"style"}`. Check the acknowledged state. A selected node does not change the output. Use project commands for lasting changes.
+7. For requested exports, check `get_export_schema` and pass the reviewed revision to `export_project`. Poll `get_job` with waitMs up to 30000 until complete. Report the verified file path, size and dimensions using the host's rendering conventions. If a job fails, give the actual error and a specific correction.
+
+## Animated ASCII backgrounds
+
+Use `create_background` for a separate gradient project without a source file. It starts at 1280 × 720, six seconds and 24 fps. For an existing photo, keep its source and choose a character style. Inspect the `set-animation` schema. A complete example command is
+
+```json
+{"type":"set-animation","animation":{"enabled":true,"pattern":"aurora","cycles":1,"density":4,"reverse":false,"amount":95,"duration":4,"fps":15}}
+```
+
+Use wave for rolling bands, ripple for expanding rings, rain for falling columns and aurora for soft light curtains. For a still source, cycles sets the number of repeats within the duration. Use `render_preview` at several times in seconds. The first and end frames should match for a standalone loop. Use `control_workspace` with `{"view":"Studio","inspector":"motion","propertiesOpen":true,"playing":true,"dialog":"none"}` to show playback when requested. Pause before seeking. Export MP4 or GIF and check the completed job. Video sources use their own timing by default.
 
 ## Tone suggestions
 
@@ -44,7 +54,7 @@ For a requested generative treatment:
 1. Import the actual primary image as `source`. Keep the original project and its asset. Import creative reference pictures as `reference`; interface screenshots used to explain the app are research material and are not automatically model inputs.
 2. Read `get_ai_status` and `list_generative_styles` to find the actual preset ID. Generative preset names are not realtime style IDs.
 3. If needed, call `prepare_local_ai` for the relevant model and poll `get_ai_job`. Setup downloads public packages/weights into the private project runtime and can be cancelled; the user stays in chat.
-4. Call `generate_image` with the source `assetId`, relevant `referenceIds`, optional `presetId`, the requested prompt/tone/vibe, seed and output size. `aspectRatio` accepts auto,1:1,4:3,3:4,16:9,9:16 and sets actual native model dimensions. Optional `preview:true` generates a real320px model preview; never describe it as1K or upscale it. Poll `get_ai_job` until complete. Inspect `sourceHash`, actual result dimensions and errors.
+4. Call `generate_image` with the source `assetId`, relevant `referenceIds`, optional `presetId`, the requested prompt/tone/vibe, seed and output size. `aspectRatio` accepts auto,1:1,4:3,3:4,16:9,9:16 and sets actual native model dimensions. Optional `preview:true` generates a real 320px model preview; never describe it as 1K or upscale it. Poll `get_ai_job` until complete. Inspect `sourceHash`, actual result dimensions and errors.
 5. Call `render_ai_result`, inspect the actual inline PNG and show it. A queued job or named output file is not a result. 2K/4K explicitly resize native AI output; use the returned native dimensions when describing resolution.
 6. To provide a normal exported file or open an editable variant, `create_project` from the completed result `assetId`, disable its initial `style` node with `set-enabled`, then use the regular preview/open/export workflow. The original project remains available. Poll the export before linking its existing file.
 

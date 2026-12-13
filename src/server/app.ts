@@ -10,12 +10,17 @@ import { assetResolver } from "./resolver.js";
 import { renderProject } from "../engine/render.js";
 import { STYLES, EFFECTS } from "../shared/catalog.js";
 import { GENERATION_SUBJECTS } from "../shared/generation-subjects.js";
-import { createProject, encodeRecipe } from "../shared/project.js";
+import {
+  createProject,
+  encodeRecipe,
+  applyCommands,
+} from "../shared/project.js";
 import { makeDemo } from "./demo.js";
 import type { Job, Project } from "../shared/model.js";
 import { ExportQueue } from "./jobs.js";
 import {
   idSchema,
+  loopPatternSchema,
   GRAPH_NODE_TYPES,
   BLEND_MODES,
   exportSchema,
@@ -26,6 +31,7 @@ import {
   VIDEO_MAX_EDGE,
   GIF_MAX_EDGE,
 } from "../shared/limits.js";
+import { registerWorkspaces } from "./workspaces.js";
 import { RenderPool } from "./render-pool.js";
 import { processingSchema } from "../shared/processing.js";
 import { suggestStyles } from "../engine/suggestions.js";
@@ -328,6 +334,7 @@ export async function buildApp({
       bytes: body.base64 ? Buffer.from(body.base64, "base64") : undefined,
     });
     const { path, timestamps, ...publicAsset } = a;
+    broadcast({ type: "assets" });
     return publicAsset;
   });
   app.get("/assets/:id", async (req: any, reply) => {
@@ -379,11 +386,12 @@ export async function buildApp({
     const v = z
       .object({
         assetId: z.string().optional(),
+        background: loopPatternSchema.optional(),
         name: z.string().max(100).optional(),
       })
       .strict()
       .parse(req.body || {});
-    const p = await store.create(v.assetId, v.name);
+    const p = await store.create(v.assetId, v.name, v.background);
     notify(p);
     return p;
   });
@@ -412,77 +420,96 @@ export async function buildApp({
     notify(p);
     return p;
   });
-  app.get("/api/projects/:id/preview", async (req: any, reply) => {
-    const q = z
-      .object({
-        width: z.coerce.number().int().min(16).max(1536).default(1080),
-        height: z.coerce.number().int().min(16).max(1536).optional(),
-        time: z.coerce.number().min(0).max(36000).default(0),
-        node: z.string().optional(),
-        lastConnected: z.literal("true").optional(),
-        original: z.enum(["true", "false"]).optional(),
-        style: z.string().optional(),
-        variant: z
-          .enum([
-            "crossReeded",
-            "hammered",
-            "diamond",
-            "hexagon",
-            "ripple",
-            "iceCrackle",
-            "chevron",
-            "seedy",
-            "pixel",
-            "jello",
-          ])
-          .optional(),
-        v: z.string().optional(),
-        layout: layoutIdSchema.optional(),
-      })
-      .strict()
-      .parse(req.query);
-    const p = q.lastConnected
-      ? await store.connectedPreview(req.params.id)
-      : await store.get(req.params.id);
-    const native = outputSettings(p, q.node);
-    const factor = Math.min(
-        q.width / native.width,
-        (q.height || 1536) / native.height,
-      ),
-      width = Math.max(1, Math.round(native.width * factor)),
-      height = Math.max(1, Math.round(native.height * factor));
-    // store.get returns a fresh parsed record for this request.
-    const doc = p;
-    if (q.style) {
-      let n = connectedNodes(doc, q.node || doc.outputId).find(
-        (n) => n.type === "style",
-      );
-      if (!n) {
-        const incoming = doc.edges.find(
-          (e) => e.target === (q.node || doc.outputId),
-        );
-        if (incoming) {
-          let id = "preview-style";
-          while (doc.nodes.some((n) => n.id === id)) id += "-";
-          n = {
-            id,
-            type: "style",
-            mode: q.style,
-            params: {},
-            enabled: true,
-            position: { x: 0, y: 0 },
-          };
-          doc.nodes.push(n);
-          doc.edges.push({
-            id: id + "-input",
-            source: incoming.source,
-            target: id,
-            port: "a",
-          });
-          incoming.source = id;
-        }
+  app.route({
+    method: ["GET", "POST"],
+    url: "/api/projects/:id/preview",
+    handler: async (req: any, reply) => {
+      const q = z
+        .object({
+          width: z.coerce.number().int().min(16).max(1536).default(1080),
+          height: z.coerce.number().int().min(16).max(1536).optional(),
+          time: z.coerce.number().min(0).max(36000).default(0),
+          node: z.string().optional(),
+          lastConnected: z.literal("true").optional(),
+          original: z.enum(["true", "false"]).optional(),
+          style: z.string().optional(),
+          variant: z
+            .enum([
+              "crossReeded",
+              "hammered",
+              "diamond",
+              "hexagon",
+              "ripple",
+              "iceCrackle",
+              "chevron",
+              "seedy",
+              "pixel",
+              "jello",
+            ])
+            .optional(),
+          v: z.string().optional(),
+          layout: layoutIdSchema.optional(),
+        })
+        .strict()
+        .parse(req.query);
+      const p = q.lastConnected
+        ? await store.connectedPreview(req.params.id)
+        : await store.get(req.params.id);
+      let doc = p;
+      if (req.method === "POST") {
+        if (q.lastConnected || q.style || q.original === "true")
+          throw Error(
+            "Draft commands require an edited preview of the current project.",
+          );
+        const draft = z
+          .object({
+            revision: z.number().int().nonnegative(),
+            commands: z.array(z.unknown()).min(1).max(100),
+          })
+          .strict()
+          .parse(req.body);
+        doc = applyCommands(p, draft.commands, draft.revision);
+        await store.assertAssets(doc);
       }
-      if (n) {
+      const native = outputSettings(doc, q.node);
+      const factor = Math.min(
+          q.width / native.width,
+          (q.height || 1536) / native.height,
+        ),
+        width = Math.max(1, Math.round(native.width * factor)),
+        height = Math.max(1, Math.round(native.height * factor));
+      // store.get returns a fresh parsed record for this request.
+      if (q.style) {
+        let n = connectedNodes(doc, q.node || doc.outputId).find(
+          (n) => n.type === "style",
+        );
+        if (!n) {
+          const incoming = doc.edges.find(
+            (e) => e.target === (q.node || doc.outputId),
+          );
+          if (incoming) {
+            let id = "preview-style";
+            while (doc.nodes.some((n) => n.id === id)) id += "-";
+            n = {
+              id,
+              type: "style",
+              mode: q.style,
+              params: {},
+              enabled: true,
+              position: { x: 0, y: 0 },
+            };
+            doc.nodes.push(n);
+            doc.edges.push({
+              id: id + "-input",
+              source: incoming.source,
+              target: id,
+              port: "a",
+            });
+            incoming.source = id;
+          }
+        }
+        if (!n)
+          throw Error("Connect an input to preview a style on this node.");
         n.enabled = true;
         n.mode = q.style;
         n.params =
@@ -490,35 +517,35 @@ export async function buildApp({
             ? { glassVariant: q.variant }
             : {};
       }
-    }
-    const abort = new AbortController();
-    reply.raw.once("close", () => abort.abort());
-    const out = await previewRenderer.render(
-      doc,
-      {
-        width,
-        height: Math.min(1536, height),
-        time: q.time,
-        targetNode: q.node,
-        original: q.original === "true",
-        layoutId: q.layout,
-        layoutWidth: q.layout
-          ? Math.round(
-              layoutById(q.layout).width *
-                Math.min(
-                  q.width / layoutById(q.layout).width,
-                  (q.height || 1536) / layoutById(q.layout).height,
-                ),
-            )
-          : undefined,
-      },
-      abort.signal,
-    );
-    return reply
-      .type("image/png")
-      .header("X-Project-Revision", p.revision)
-      .header("Cache-Control", "no-store")
-      .send(out.png);
+      const abort = new AbortController();
+      reply.raw.once("close", () => abort.abort());
+      const out = await previewRenderer.render(
+        doc,
+        {
+          width,
+          height: Math.min(1536, height),
+          time: q.time,
+          targetNode: q.node,
+          original: q.original === "true",
+          layoutId: q.layout,
+          layoutWidth: q.layout
+            ? Math.round(
+                layoutById(q.layout).width *
+                  Math.min(
+                    q.width / layoutById(q.layout).width,
+                    (q.height || 1536) / layoutById(q.layout).height,
+                  ),
+              )
+            : undefined,
+        },
+        abort.signal,
+      );
+      return reply
+        .type("image/png")
+        .header("X-Project-Revision", p.revision)
+        .header("Cache-Control", "no-store")
+        .send(out.png);
+    },
   });
   app.get("/api/projects/:id/recipe", async (req: any) => ({
     recipe: encodeRecipe(await store.get(req.params.id)),
@@ -540,9 +567,12 @@ export async function buildApp({
         z.object({ name: z.string(), recipe: z.string().max(100000) }).strict(),
       ])
       .parse(req.body);
-    return "recipe" in v
-      ? store.importPreset(v.name, v.recipe)
-      : store.savePreset(v.name, await store.get(v.projectId));
+    const preset =
+      "recipe" in v
+        ? await store.importPreset(v.name, v.recipe)
+        : await store.savePreset(v.name, await store.get(v.projectId));
+    broadcast({ type: "presets" });
+    return preset;
   });
   app.get("/api/export-schema", async () => ({
     schema: z.toJSONSchema(exportSchema),
@@ -570,9 +600,14 @@ export async function buildApp({
       .strict()
       .parse(req.body);
     await store.atomic(join(store.data, "preferences.json"), v);
+    broadcast({ type: "preferences", favorites: v.favorites });
     return v;
   });
+  const registerEditor = registerWorkspaces(app);
   app.get("/api/events", async (req, reply) => {
+    const { projectId } = z
+      .object({ projectId: idSchema.optional() })
+      .parse(req.query);
     reply.hijack();
     reply.raw.writeHead(200, {
       "Content-Type": "text/event-stream",
@@ -580,6 +615,7 @@ export async function buildApp({
       Connection: "keep-alive",
     });
     reply.raw.write('data: {"type":"connected"}\n\n');
+    if (projectId) registerEditor(projectId, reply.raw);
     clients.add(reply.raw);
     req.raw.on("close", () => clients.delete(reply.raw));
   });
@@ -588,12 +624,22 @@ export async function buildApp({
   });
   app.post("/api/import-project", async (req: any) => {
     const p = await store.importPortable(req.body);
+    broadcast({ type: "assets" });
     notify(p);
     return p;
   });
-  app.post("/api/projects/:id/export", async (req: any) =>
-    jobs.start(await store.get(req.params.id), req.body),
-  );
+  app.post("/api/projects/:id/export", async (req: any) => {
+    const p = await store.get(req.params.id);
+    const { revision, ...options } = z
+      .object({ revision: z.number().int().nonnegative().optional() })
+      .passthrough()
+      .parse(req.body);
+    if (revision !== undefined && p.revision !== revision)
+      throw Error(
+        "Revision conflict. Preview the latest project before exporting.",
+      );
+    return jobs.start(p, options);
+  });
   app.get("/api/exports", async () => jobs.list());
   app.get("/api/jobs/:id", async (req: any) => jobs.get(req.params.id));
   app.post("/api/jobs/:id/cancel", async (req: any) =>

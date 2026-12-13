@@ -1,4 +1,11 @@
-import { useState, useRef, useEffect, lazy, Suspense } from "react";
+import {
+  useState,
+  useRef,
+  useEffect,
+  useLayoutEffect,
+  lazy,
+  Suspense,
+} from "react";
 import {
   Asterisk,
   Accessibility,
@@ -23,8 +30,10 @@ import {
   Eye,
   EyeOff,
 } from "lucide-react";
-import { exploreCommands, type ExploreAction } from "./explore.js";
-import { useStudio } from "./state.js";
+import { exploreCommands, type ExploreAction } from "../shared/explore.js";
+import type { WorkspaceRequest } from "../shared/workspace.js";
+import { api } from "./api.js";
+import { timeline, useStudio } from "./state.js";
 import { StylesRail } from "./StylesRail.js";
 import { Inspector } from "./Inspector.js";
 import { CanvasStage } from "./CanvasStage.js";
@@ -54,6 +63,10 @@ export default function App() {
     [modal, setModal] = useState(""),
     [zoom, setZoom] = useState(1),
     [compare, setCompare] = useState(false),
+    [split, setSplit] = useState(50),
+    [motionExport, setMotionExport] = useState(false),
+    [playing, setPlaying] = useState(false),
+    [request, setRequest] = useState<WorkspaceRequest>(),
     [dragging, setDragging] = useState(false),
     [job, setJob] = useState<Job>(),
     [leftOpen, setLeftOpen] = useState(true),
@@ -96,10 +109,15 @@ export default function App() {
     p?.nodes[0];
   const importClick = () => input.current?.click();
   const renderable = !!p && hasPreviewInput(p);
+  const projectPrompt =
+    "Use ASCII Studio to preview a cyanotype of project " +
+    p?.id +
+    ". Compare it with the original before saving any changes.";
   const activeSource = p ? sourceForNode(p, p.outputId)?.assetId : undefined;
   useEffect(() => {
     setZoom(1);
     setCompare(false);
+    setPlaying(false);
     s.setPreviewTime(0);
   }, [p?.id, activeSource]);
   useEffect(() => {
@@ -111,6 +129,101 @@ export default function App() {
   useEffect(() => {
     if (!renderable) setCompare(false);
   }, [renderable]);
+  useEffect(() => {
+    if (modal !== "export") setMotionExport(false);
+    if (view === "Flow" || modal) setPlaying(false);
+  }, [view, modal]);
+  function reply(req: WorkspaceRequest, result: object) {
+    void api("/workspaces/" + req.workspaceId + "/reply", {
+      requestId: req.requestId,
+      ...result,
+    }).catch((e) => s.notice(e.message));
+  }
+  useLayoutEffect(() => {
+    s.workspaceHandler.current = (req) => {
+      const patch = req.patch;
+      const reject = (error: string) => reply(req, { error });
+      if (!p || p.id !== req.projectId)
+        return reject("This editor changed projects.");
+      if (patch.nodeId && !p.nodes.some((n) => n.id === patch.nodeId))
+        return reject("Unknown node. Get the current project first.");
+      if (
+        (patch.compare || patch.dialog === "visualize" || patch.playing) &&
+        !renderable
+      )
+        return reject("The active output needs a connected source.");
+      const clock = timeline(p, s.assets);
+      if (patch.playing && !clock.playable)
+        return reject("Enable animation or connect video before playing.");
+      if (
+        patch.time !== undefined &&
+        (patch.time > clock.duration || (patch.time > 0 && !clock.playable))
+      )
+        return reject("Choose a time inside the active timeline.");
+      if (patch.time !== undefined && patch.playing && playing)
+        return reject("Pause playback before seeking and resuming.");
+      const nextView = patch.view ?? view;
+      if (
+        nextView === "Flow" &&
+        (patch.compare ||
+          patch.split !== undefined ||
+          patch.zoom !== undefined ||
+          patch.playing)
+      )
+        return reject(
+          "Comparison, canvas zoom and playback need the Studio view.",
+        );
+      if (patch.playing && (patch.dialog ?? (modal || "none")) !== "none")
+        return reject("Close the dialog before playback.");
+      if (patch.stylesOpen && patch.propertiesOpen && narrow)
+        return reject("This editor is narrow. Open one panel at a time.");
+      if (patch.view) setView(patch.view);
+      if (patch.nodeId) setSelectedId(patch.nodeId);
+      if (patch.zoom !== undefined) setZoom(patch.zoom);
+      if (patch.split !== undefined) setSplit(patch.split);
+      if (nextView === "Flow") setCompare(false);
+      else if (patch.compare !== undefined) setCompare(patch.compare);
+      if (patch.guides !== undefined) setGuides(patch.guides);
+      if (patch.time !== undefined) s.setPreviewTime(patch.time);
+      if (nextView === "Flow" || (patch.dialog && patch.dialog !== "none"))
+        setPlaying(false);
+      else if (patch.playing !== undefined || patch.time !== undefined)
+        setPlaying(!!patch.playing);
+      if (patch.inspector) s.setPropertyGroup(patch.inspector);
+      if (patch.propertiesOpen !== undefined)
+        setRightOpen(patch.propertiesOpen);
+      if (patch.stylesOpen !== undefined) setLeftOpen(patch.stylesOpen);
+      if (narrow && patch.propertiesOpen) setLeftOpen(false);
+      if (narrow && patch.stylesOpen) setRightOpen(false);
+      if (patch.dialog) setModal(patch.dialog === "none" ? "" : patch.dialog);
+      setRequest(req);
+    };
+  });
+  // Acknowledge only after React has committed the requested view.
+  useEffect(() => {
+    if (!request) return;
+    if (!p || p.id !== request.projectId)
+      reply(request, { error: "The project changed." });
+    else
+      reply(request, {
+        state: {
+          revision: p.revision,
+          view,
+          nodeId: selected?.id,
+          zoom,
+          compare,
+          split,
+          time: s.previewTime,
+          playing,
+          guides,
+          stylesOpen: leftOpen,
+          propertiesOpen: rightOpen,
+          inspector: s.propertyGroup,
+          dialog: modal || "none",
+        },
+      });
+    setRequest(undefined);
+  }, [request]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement).tagName;
@@ -383,6 +496,10 @@ export default function App() {
                     onRestyle={() => explore("Restyle")}
                     onInspire={() => explore("Inspire")}
                     onShuffle={() => explore("Shuffle")}
+                    split={split}
+                    setSplit={setSplit}
+                    playing={playing}
+                    setPlaying={setPlaying}
                     suspended={!!modal}
                   />
                 ) : (
@@ -411,6 +528,10 @@ export default function App() {
                   onAddEffect={addEffect}
                   onSelect={setSelectedId}
                   onReorder={reorder}
+                  onExportAnimation={() => {
+                    setMotionExport(true);
+                    setModal("export");
+                  }}
                   onCollapse={() => setRightOpen(false)}
                 />
               ) : null,
@@ -797,6 +918,7 @@ export default function App() {
       {modal === "export" && p && (
         <ExportDialog
           s={s}
+          initialFormat={motionExport ? "mp4" : "png"}
           onClose={() => setModal("")}
           job={
             job?.projectId === p.id && job.revision === p.revision
@@ -930,13 +1052,25 @@ export default function App() {
             </div>
             <h3>Describe it. See it here.</h3>
             <p>
-              Open this project in Codex or Claude's desktop Code tab. Attach
-              your image and ask for the treatment you want.
+              Connect ASCII Studio through MCP in T3 Code or another compatible
+              app. Give your agent the prompt below to work on this exact
+              project.
             </p>
-            <div className="example-prompt">
-              “Use ASCII Studio to give this image a quiet, grainy print
-              treatment. Keep my original image and show me a preview.”
-            </div>
+            <div className="example-prompt">{projectPrompt}</div>
+            <button
+              className="soft-button"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(projectPrompt);
+                  setModal("");
+                  s.notice("Project prompt copied.");
+                } catch {
+                  s.notice("Select the prompt to copy it manually.");
+                }
+              }}
+            >
+              Copy project prompt
+            </button>
             <p>
               To connect a compatible client, follow the optional MCP setup in
               the README. Restart the client after registration.
