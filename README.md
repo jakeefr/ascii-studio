@@ -11,7 +11,11 @@
 
 Turn a photo into a print, build an animated ASCII background from scratch, or process a video frame by frame. Edit directly in **Studio**, connect layers in **Flow**, or work with an agent on the same project.
 
-**Try it with Claude, ChatGPT, or another tool-capable model.** [Connect your agent](#connect-your-agent) in T3, T3 Code, or another app that supports local MCP tools. Paste this prompt to try the built-in sample.
+**[Connect your agent](#connect-your-agent)** to ASCII Studio’s local MCP server in T3, T3 Code, or another MCP client. Claude, ChatGPT, and other tool-capable models can preview edits, change effects, export a file, and verify the result.
+
+**[GPU acceleration](#gpu-acceleration)** is automatic for larger exports on supported hardware. The CPU decodes video frame by frame, WebGPU draws compatible ASCII effects, and FFmpeg can use hardware H.264 encoding for MP4. In our [720p video benchmark](#measure-your-machine), WebGPU and NVENC on an RTX 3080 Ti cut export time from 7.88 s to 2.51 s **(3.1× faster)**.
+
+Try this prompt with the built-in sample.
 
 > Use ASCII Studio to preview Alpine dusk in Cyanotype, Risograph, and Engraving. Show me all three at the same size. Keep the original and leave my project unchanged.
 
